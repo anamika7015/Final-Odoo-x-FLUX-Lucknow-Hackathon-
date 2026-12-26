@@ -31,6 +31,7 @@ import {
   currentLocationSchema,
   equipmentCreateSchema,
   farmerProfileSchema,
+  operatorCreateSchema,
   ownerOnboardingSchema,
   supportMessageSchema,
   supportTicketCreateSchema,
@@ -93,6 +94,24 @@ describe('Dharti Agri Rental — Core Business Logic & Security', () => {
       pricing: { ...equipment.pricing, offerPercent: 100.1 },
     }).success).toBe(false);
     expect(adminEquipmentCreateSchema.safeParse({ ...equipment, ownerId: 'invalid' }).success).toBe(false);
+  });
+
+  test('normalizes common Indian operator phone formats and validates operator form inputs', () => {
+    const operator = {
+      name: '  Test Operator  ',
+      email: ' OPERATOR@EXAMPLE.COM ',
+      mobileNumber: '+91 98765-43210',
+      experienceYears: '',
+    };
+    const parsed = operatorCreateSchema.parse(operator);
+    expect(parsed.name).toBe('Test Operator');
+    expect(parsed.email).toBe('operator@example.com');
+    expect(parsed.mobileNumber).toBe('9876543210');
+    expect(parsed.experienceYears).toBe(0);
+    expect(operatorCreateSchema.parse({ ...operator, mobileNumber: '09876543210' }).mobileNumber)
+      .toBe('9876543210');
+    expect(operatorCreateSchema.safeParse({ ...operator, mobileNumber: '12345' }).success).toBe(false);
+    expect(operatorCreateSchema.safeParse({ ...operator, experienceYears: 61 }).success).toBe(false);
   });
 
   test('restricts coupons by date, usage limit, owner, equipment, and category', () => {

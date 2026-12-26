@@ -303,14 +303,23 @@ export const bookingStatusUpdateSchema = z.object({
   operatorId: z.string().optional().nullable(),
 });
 
+const operatorMobileNumberSchema = z.preprocess((value) => {
+  if (typeof value !== 'string') return value;
+  let normalized = value.trim().replace(/[\s()-]/g, '');
+  if (normalized.startsWith('+91')) normalized = normalized.slice(3);
+  else if (normalized.startsWith('91') && normalized.length === 12) normalized = normalized.slice(2);
+  else if (normalized.startsWith('0') && normalized.length === 11) normalized = normalized.slice(1);
+  return normalized;
+}, z.string().regex(/^[6-9]\d{9}$/, 'Enter a valid 10-digit Indian mobile number'));
+
 export const operatorCreateSchema = z.object({
-  name: z.string().min(2).max(120),
-  email: z.string().email(),
-  mobileNumber: z.string().regex(indianPhoneRegex, 'Invalid Indian mobile number'),
-  password: z.string().min(8).optional(),
-  licenseNumber: z.string().max(50).optional(),
+  name: z.string().trim().min(2).max(120),
+  email: z.string().trim().toLowerCase().email(),
+  mobileNumber: operatorMobileNumberSchema,
+  password: z.preprocess((value) => value === '' ? undefined : value, z.string().min(8).optional()),
+  licenseNumber: z.string().trim().max(50).optional(),
   experienceYears: z.coerce.number().min(0).max(60).optional(),
-  village: z.string().max(120).optional(),
+  village: z.string().trim().max(120).optional(),
 });
 
 export const maintenanceSchema = z.object({

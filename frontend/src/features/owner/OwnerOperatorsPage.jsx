@@ -9,6 +9,12 @@ import { StatusBadge } from '@/components/shared/StatusBadge';
 export function OwnerOperatorsPage() {
   const queryClient = useQueryClient();
   const [form, setForm] = useState({ name: '', email: '', mobileNumber: '', licenseNumber: '', experienceYears: '' });
+  const [formErrors, setFormErrors] = useState({});
+
+  const updateFormField = (field, value) => {
+    setForm((current) => ({ ...current, [field]: value }));
+    setFormErrors((current) => ({ ...current, [field]: undefined }));
+  };
 
   const { data: operators = [], isLoading } = useQuery({
     queryKey: ['owner-operators'],
@@ -20,9 +26,14 @@ export function OwnerOperatorsPage() {
     onSuccess: () => {
       toast.success('Operator account created');
       setForm({ name: '', email: '', mobileNumber: '', licenseNumber: '', experienceYears: '' });
+      setFormErrors({});
       queryClient.invalidateQueries({ queryKey: ['owner-operators'] });
     },
-    onError: (err) => toast.error(err.response?.data?.message || 'Failed to add operator'),
+    onError: (err) => {
+      const errors = err.response?.data?.errors || [];
+      setFormErrors(Object.fromEntries(errors.map(({ field, message }) => [field, message])));
+      toast.error(errors[0]?.message || err.response?.data?.message || 'Failed to add operator');
+    },
   });
 
   return (
@@ -32,15 +43,42 @@ export function OwnerOperatorsPage() {
       <form
         onSubmit={(e) => {
           e.preventDefault();
+          setFormErrors({});
           createMutation.mutate({ ...form, experienceYears: Number(form.experienceYears || 0) });
         }}
         className="card p-5 grid grid-cols-1 gap-3 sm:grid-cols-3"
       >
-        <input required placeholder="Operator Name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} className="input-field" />
-        <input required type="email" placeholder="Email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} className="input-field" />
-        <input required placeholder="Mobile Number" value={form.mobileNumber} onChange={(e) => setForm({ ...form, mobileNumber: e.target.value })} className="input-field" />
-        <input placeholder="License Number" value={form.licenseNumber} onChange={(e) => setForm({ ...form, licenseNumber: e.target.value })} className="input-field" />
-        <input type="number" placeholder="Experience (years)" value={form.experienceYears} onChange={(e) => setForm({ ...form, experienceYears: e.target.value })} className="input-field" />
+        <div>
+          <input required placeholder="Operator Name" value={form.name} onChange={(e) => updateFormField('name', e.target.value)} className="input-field" aria-invalid={Boolean(formErrors.name)} />
+          {formErrors.name && <p role="alert" className="mt-1 text-xs text-red-700">{formErrors.name}</p>}
+        </div>
+        <div>
+          <input required type="email" placeholder="Email" value={form.email} onChange={(e) => updateFormField('email', e.target.value)} className="input-field" aria-invalid={Boolean(formErrors.email)} />
+          {formErrors.email && <p role="alert" className="mt-1 text-xs text-red-700">{formErrors.email}</p>}
+        </div>
+        <div>
+          <input
+            required
+            type="tel"
+            inputMode="tel"
+            autoComplete="tel"
+            maxLength={16}
+            placeholder="Mobile (10 digits or +91...)"
+            value={form.mobileNumber}
+            onChange={(e) => updateFormField('mobileNumber', e.target.value)}
+            className="input-field"
+            aria-invalid={Boolean(formErrors.mobileNumber)}
+          />
+          {formErrors.mobileNumber && <p role="alert" className="mt-1 text-xs text-red-700">{formErrors.mobileNumber}</p>}
+        </div>
+        <div>
+          <input maxLength={50} placeholder="License Number (optional)" value={form.licenseNumber} onChange={(e) => updateFormField('licenseNumber', e.target.value)} className="input-field" aria-invalid={Boolean(formErrors.licenseNumber)} />
+          {formErrors.licenseNumber && <p role="alert" className="mt-1 text-xs text-red-700">{formErrors.licenseNumber}</p>}
+        </div>
+        <div>
+          <input min={0} max={60} step={1} type="number" placeholder="Experience (years)" value={form.experienceYears} onChange={(e) => updateFormField('experienceYears', e.target.value)} className="input-field" aria-invalid={Boolean(formErrors.experienceYears)} />
+          {formErrors.experienceYears && <p role="alert" className="mt-1 text-xs text-red-700">{formErrors.experienceYears}</p>}
+        </div>
         <button type="submit" disabled={createMutation.isPending} className="btn-primary">
           <Plus className="h-4 w-4" /> Add Operator
         </button>
