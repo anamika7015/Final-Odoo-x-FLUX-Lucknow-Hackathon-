@@ -16,7 +16,7 @@ import { cn, getDashboardPath } from '@/lib/utils';
 
 const NAV_LINKS = [
   { to: '/marketplace', label: 'Marketplace' },
-  { to: '/#categories', label: 'Equipment Categories', isAnchor: true },
+  // { to: '/#categories', label: 'Equipment Categories', isAnchor: true },
   // { to: '/#how-it-works', label: 'How It Works', isAnchor: true },
   // { to: '/#about', label: 'About', isAnchor: true },
 ];
