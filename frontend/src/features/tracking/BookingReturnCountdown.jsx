@@ -1,7 +1,5 @@
 import { useEffect, useState } from 'react';
 import { Clock3 } from 'lucide-react';
-import { useQuery } from '@tanstack/react-query';
-import { api } from '@/services/api';
 import { formatDateTime } from '@/lib/utils';
 import { StatusBadge } from '@/components/shared/StatusBadge';
 
@@ -18,23 +16,11 @@ function formatDuration(milliseconds) {
 
 export function BookingReturnCountdown({ booking }) {
   const [now, setNow] = useState(Date.now());
-  const [serverOffset, setServerOffset] = useState(0);
-  const bookingId = booking?._id;
-  const { data: tracking } = useQuery({
-    queryKey: ['tracking', bookingId],
-    queryFn: async () => (await api.get(`/bookings/${bookingId}/tracking`)).data.data,
-    enabled: Boolean(bookingId),
-    staleTime: 15_000,
-  });
-  const status = tracking?.bookingStatus || booking?.bookingStatus;
-  const returnedAt = tracking?.actualReturnAt || booking?.actualReturnAt;
+  const status = booking?.bookingStatus;
+  const returnedAt = booking?.actualReturnAt;
   const stopped = Boolean(returnedAt) || STOPPED_STATUSES.has(status);
-  const dueAt = new Date(tracking?.returnDueAt || booking?.returnDueAt || booking?.endDate).getTime();
-  useEffect(() => {
-    if (tracking?.serverNow) {
-      setServerOffset(new Date(tracking.serverNow).getTime() - Date.now());
-    }
-  }, [tracking?.serverNow]);
+  const dueAt = new Date(booking?.returnDueAt || booking?.endDate || 0).getTime();
+  const hasDueDate = Number.isFinite(dueAt) && dueAt > 0;
 
   useEffect(() => {
     if (stopped) return undefined;
@@ -42,10 +28,10 @@ export function BookingReturnCountdown({ booking }) {
     return () => window.clearInterval(timer);
   }, [stopped]);
 
-  const remainingMs = dueAt - (now + serverOffset);
-  const overdue = !stopped && remainingMs < 0;
-  const equipmentName = tracking?.equipment?.name || booking?.equipmentId?.name || 'Equipment';
-  const bookingNumber = tracking?.bookingNumber || booking?.bookingNumber || bookingId;
+  const remainingMs = dueAt - now;
+  const overdue = hasDueDate && !stopped && remainingMs < 0;
+  const equipmentName = booking?.equipmentId?.name || 'Equipment';
+  const bookingNumber = booking?.bookingNumber || booking?._id;
 
   return (
     <section className="card space-y-3 p-4" aria-label="Booking return status">
@@ -57,20 +43,20 @@ export function BookingReturnCountdown({ booking }) {
         <StatusBadge status={overdue ? 'OVERDUE' : status} />
       </div>
       <div className="grid gap-3 text-sm sm:grid-cols-2">
-        <p><span className="text-[#647067]">Start:</span> {formatDateTime(tracking?.startDate || booking?.startDate)}</p>
-        <p><span className="text-[#647067]">Expected return:</span> {formatDateTime(tracking?.returnDueAt || booking?.returnDueAt || booking?.endDate)}</p>
+        <p><span className="text-[#647067]">Start:</span> {formatDateTime(booking?.startDate)}</p>
+        <p><span className="text-[#647067]">Expected return:</span> {formatDateTime(booking?.returnDueAt || booking?.endDate)}</p>
       </div>
       {stopped ? (
         <p className="flex items-center gap-2 text-sm font-medium text-[#287A3D]">
           <Clock3 className="h-4 w-4" />
           {returnedAt ? `Returned ${formatDateTime(returnedAt)}` : `Countdown stopped (${status?.replace(/_/g, ' ').toLowerCase() || 'booking closed'})`}
         </p>
-      ) : (
+      ) : hasDueDate ? (
         <p className={`flex flex-wrap items-center gap-2 font-mono text-base font-bold tabular-nums ${overdue ? 'text-red-700' : 'text-[#287A3D]'}`}>
           <Clock3 className="h-4 w-4" />
           {overdue ? `Overdue by ${formatDuration(-remainingMs)}` : `Time remaining ${formatDuration(remainingMs)}`}
         </p>
-      )}
+      ) : <p className="text-sm text-[#647067]">No return deadline is available for this booking.</p>}
     </section>
   );
 }

@@ -1,14 +1,12 @@
 import { useLocation, useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { useSelector } from 'react-redux';
-import { Image, Navigation, UserRound } from 'lucide-react';
+import { CalendarClock } from 'lucide-react';
 import { api } from '@/services/api';
-import { LiveTrackingMap } from '@/features/tracking/LiveTrackingMap';
+import { EquipmentTimeline } from '@/features/tracking/EquipmentTimeline';
 import { BookingReturnCountdown } from '@/features/tracking/BookingReturnCountdown';
-import { TrackingShareControl } from '@/features/tracking/TrackingShareControl';
 import { EmptyState, LoadingSkeleton, PageHeader } from '@/components/shared/Feedback';
 import { StatusBadge } from '@/components/shared/StatusBadge';
-import { formatDateTime } from '@/lib/utils';
 
 export function FarmerTrackingPage() {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -18,98 +16,32 @@ export function FarmerTrackingPage() {
   const ownerView = pathname.startsWith('/owner/');
   const adminView = role === 'SUPER_ADMIN';
   const bookingsEndpoint = adminView ? '/admin/bookings' : ownerView ? '/owners/bookings' : '/bookings/my';
-
-  const { data: bookings = [], isLoading } = useQuery({
+  const { data: result, isLoading, isError, refetch } = useQuery({
     queryKey: [adminView ? '/admin/bookings' : ownerView ? 'owner-bookings' : 'my-bookings', role],
     queryFn: async () => (await api.get(bookingsEndpoint)).data.data,
   });
-
-  const trackableBookings = bookings.filter((booking) => (
-    ['CONFIRMED', 'READY', 'ON_THE_WAY', 'IN_PROGRESS', 'RETURN_PENDING', 'OVERDUE'].includes(booking.bookingStatus)
-  ));
-  const activeBooking = trackableBookings.find((booking) => booking._id === selectedId) || trackableBookings[0];
-  const { data: tracking } = useQuery({
-    queryKey: ['tracking', activeBooking?._id],
-    queryFn: async () => (await api.get(`/bookings/${activeBooking._id}/tracking`)).data.data,
-    enabled: Boolean(activeBooking?._id),
-  });
-  const equipment = tracking?.equipment || activeBooking?.equipmentId;
-  const operator = tracking?.operator || activeBooking?.operatorId;
-  const deliveryCoordinates = activeBooking?.deliveryLocation?.coordinates
-    || (activeBooking?.fieldId?.coordinatesCaptured ? activeBooking.fieldId.coordinates?.coordinates : undefined);
-  const savedEquipmentLocation = activeBooking?.equipmentLocation;
-  const listedEquipmentLocation = activeBooking?.equipmentId?.location;
-  const equipmentCoordinates = savedEquipmentLocation?.coordinates
-    || (listedEquipmentLocation?.locationCaptured ? listedEquipmentLocation.geo?.coordinates : undefined);
+  const bookings = Array.isArray(result) ? result : result?.bookings || [];
+  const activeBooking = bookings.find((booking) => booking._id === selectedId) || bookings[0];
 
   return (
     <div className="space-y-5">
-      <PageHeader title="Live Equipment Tracking" description="Real-time foreground GPS updates via Socket.IO and OpenStreetMap." />
-      {isLoading ? (
-        <LoadingSkeleton rows={4} />
-      ) : !trackableBookings.length ? (
-        <EmptyState icon={Navigation} title="No active bookings to track" description={ownerView ? 'Active equipment bookings will appear here.' : 'A confirmed booking will appear here when it is ready for tracking.'} />
+      <PageHeader title="Equipment Schedule & Tracking" description="Follow equipment booking dates, return deadlines, and recorded trip updates." />
+      {isLoading ? <LoadingSkeleton rows={4} /> : isError ? (
+        <div role="alert" className="card flex flex-wrap items-center justify-between gap-3 p-5 text-sm text-red-700">
+          Could not load equipment schedules. Check the connection and retry.
+          <button type="button" onClick={() => refetch()} className="btn-secondary py-1.5 text-xs">Retry</button>
+        </div>
+      ) : !activeBooking ? (
+        <EmptyState icon={CalendarClock} title="No equipment schedules" description="Bookings will appear here with their planned start, return time, and status history." />
       ) : (
         <div className="space-y-4">
-          <div className="card p-4 flex flex-wrap items-center justify-between gap-3">
-            <select
-              value={activeBooking._id}
-              onChange={(e) => setSearchParams({ bookingId: e.target.value })}
-              className="input-field max-w-md"
-            >
-              {trackableBookings.map((b) => (
-                <option key={b._id} value={b._id}>
-                  {b.bookingNumber} — {b.equipmentId?.name} ({b.bookingStatus})
-                </option>
-              ))}
+          <div className="card flex flex-wrap items-center justify-between gap-3 p-4">
+            <select value={activeBooking._id} onChange={(event) => setSearchParams({ bookingId: event.target.value })} className="input-field max-w-md" aria-label="Select booking">
+              {bookings.map((booking) => <option key={booking._id} value={booking._id}>{booking.bookingNumber} — {booking.equipmentId?.name || 'Equipment'} ({booking.bookingStatus})</option>)}
             </select>
             <StatusBadge status={activeBooking.bookingStatus} />
           </div>
-
-          <div className="card flex flex-col gap-4 p-4 sm:flex-row sm:items-center">
-            {equipment?.images?.[0]?.secureUrl ? (
-              <img src={equipment.images[0].secureUrl} alt={equipment.name || 'Booked equipment'} className="h-24 w-full rounded-lg object-cover sm:w-36" />
-            ) : (
-              <div className="flex h-24 w-full items-center justify-center rounded-lg bg-[#F3F6F1] text-[#758074] sm:w-36" aria-label="Equipment image unavailable">
-                <Image className="h-7 w-7" />
-              </div>
-            )}
-            <div className="min-w-0 flex-1">
-              <div className="flex flex-wrap items-center gap-2">
-                <h2 className="text-lg font-bold text-[#17221A]">{equipment?.name || activeBooking.equipmentId?.name || 'Booked equipment'}</h2>
-                <StatusBadge status={activeBooking.bookingStatus} />
-              </div>
-              <p className="mt-1 text-sm text-[#647067]">
-                Booking {activeBooking.bookingNumber} • Equipment ID: {equipment?.equipmentCode || 'Not assigned'}
-              </p>
-              <p className="mt-1 text-sm text-[#647067]">
-                Operator: {operator?.name || 'Not assigned'}{operator?.phone ? ` • ${operator.phone}` : ''}
-              </p>
-              {tracking?.latestLocation?.recordedAt && (
-                <p className="mt-1 text-xs text-[#647067]">Last location update: {formatDateTime(tracking.latestLocation.recordedAt)}</p>
-              )}
-            </div>
-            <div className="flex items-center gap-2 text-sm text-[#647067]">
-              <UserRound className="h-4 w-4" />
-              {tracking?.trackingStatus === 'ONLINE' ? 'Operator online' : tracking?.trackingStatus === 'WAITING' ? 'Waiting for first GPS update' : 'Operator offline'}
-            </div>
-          </div>
-
-          <div className="card p-4">
-            {(ownerView || role === 'OPERATOR') && ['CONFIRMED', 'READY', 'ON_THE_WAY', 'IN_PROGRESS', 'RETURN_PENDING', 'OVERDUE'].includes(activeBooking.bookingStatus) && (
-              <div className="mb-4 border-b border-[#E3E9E1] pb-4">
-                <TrackingShareControl bookingId={activeBooking._id} trackingActive={activeBooking.trackingActive} bookingStatus={activeBooking.bookingStatus} />
-              </div>
-            )}
-            <LiveTrackingMap
-              bookingId={activeBooking._id}
-              initialLocation={activeBooking.latestLocation}
-              destinationCoords={deliveryCoordinates}
-              equipmentCoords={equipmentCoordinates}
-              destinationAddress={activeBooking.deliveryLocation?.address || activeBooking.fieldId}
-              equipmentAddress={savedEquipmentLocation?.address || listedEquipmentLocation}
-            />
-          </div>
+          <EquipmentTimeline booking={activeBooking} />
           <BookingReturnCountdown booking={activeBooking} />
         </div>
       )}

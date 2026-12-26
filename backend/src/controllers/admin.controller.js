@@ -19,7 +19,6 @@ import {
   Expense,
   FuelLog,
   JobLog,
-  LocationHistory,
   MaintenanceRecord,
   Notification,
   OperatorAssignment,
@@ -336,7 +335,6 @@ const deleteListing = async (listing) => {
           MaintenanceRecord.deleteMany({ equipmentUnitId: { $in: unitIds } }),
           FuelLog.deleteMany({ equipmentUnitId: { $in: unitIds } }),
           JobLog.deleteMany({ equipmentUnitId: { $in: unitIds } }),
-          LocationHistory.deleteMany({ equipmentUnitId: { $in: unitIds } }),
           OperatorAssignment.deleteMany({ equipmentUnitId: { $in: unitIds } }),
           Expense.updateMany({ equipmentUnitId: { $in: unitIds } }, { $set: { equipmentUnitId: null } }),
         ]
@@ -460,7 +458,6 @@ export const deleteOwner = asyncHandler(async (req, res) => {
           MaintenanceRecord.deleteMany({ equipmentUnitId: { $in: unitIds } }),
           FuelLog.deleteMany({ equipmentUnitId: { $in: unitIds } }),
           JobLog.deleteMany({ equipmentUnitId: { $in: unitIds } }),
-          LocationHistory.deleteMany({ equipmentUnitId: { $in: unitIds } }),
           OperatorAssignment.deleteMany({ equipmentUnitId: { $in: unitIds } }),
         ]
       : []),

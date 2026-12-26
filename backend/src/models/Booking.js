@@ -19,7 +19,6 @@ const bookingLocationSchema = new mongoose.Schema(
       state: { type: String, default: '' },
       pincode: { type: String, default: '' },
     },
-    coordinates: { type: [Number], default: undefined },
   },
   { _id: false }
 );
@@ -103,16 +102,6 @@ const bookingSchema = new mongoose.Schema(
       photos: [{ secureUrl: String, publicId: String }],
       recordedAt: Date,
     },
-    trackingActive: { type: Boolean, default: false },
-    latestLocation: {
-      lat: Number,
-      lng: Number,
-      accuracy: Number,
-      recordedAt: Date,
-      deviceRecordedAt: Date,
-      sharedById: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
-      sharedByRole: { type: String, enum: ['OWNER', 'OPERATOR'], default: null },
-    },
     cancellationReason: { type: String, trim: true },
     notes: { type: String, trim: true, maxlength: 1000 },
   },
@@ -124,6 +113,5 @@ bookingSchema.index({ equipmentUnitId: 1, startDate: 1, endDate: 1, bookingStatu
 bookingSchema.index({ equipmentId: 1, bookingStatus: 1 });
 bookingSchema.index({ ownerId: 1, bookingStatus: 1, createdAt: -1 });
 bookingSchema.index({ farmerId: 1, createdAt: -1 });
-bookingSchema.index({ trackingActive: 1, bookingStatus: 1, 'latestLocation.recordedAt': -1 });
 
 export const Booking = mongoose.model('Booking', bookingSchema);

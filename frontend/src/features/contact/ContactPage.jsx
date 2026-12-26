@@ -145,14 +145,14 @@ export function ContactPage() {
         </aside>
       </section>
 
-      <section className="border-t border-[#E3E9E1] bg-white py-8">
+      {/* <section className="border-t border-[#E3E9E1] bg-white py-8">
         <div className="mx-auto flex max-w-7xl flex-col gap-3 px-4 text-sm text-[#647067] sm:flex-row sm:items-center sm:justify-between sm:px-6 lg:px-8">
           <p>Need equipment while you wait?</p>
           <Link to="/marketplace" className="inline-flex items-center gap-2 font-bold text-[#287A3D] hover:gap-3">
             Explore the marketplace <ArrowRight className="h-4 w-4" />
           </Link>
         </div>
-      </section>
+      </section> */}
     </main>
   );
 }

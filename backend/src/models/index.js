@@ -16,7 +16,6 @@ export { MaintenanceRecord } from './MaintenanceRecord.js';
 export { FuelLog } from './FuelLog.js';
 export { Expense } from './Expense.js';
 export { DepositTransaction } from './DepositTransaction.js';
-export { LocationHistory } from './LocationHistory.js';
 export { RefreshToken } from './RefreshToken.js';
 export { AuditLog } from './AuditLog.js';
 export { SparePart } from './SparePart.js';

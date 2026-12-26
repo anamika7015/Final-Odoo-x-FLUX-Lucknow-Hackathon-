@@ -4,7 +4,6 @@ import { useSelector } from 'react-redux';
 import { useQuery } from '@tanstack/react-query';
 import { Bell, Menu, Store } from 'lucide-react';
 import { DashboardSidebar } from '@/components/dashboard/DashboardSidebar';
-import { CurrentLocationSync } from '@/components/shared/CurrentLocationSync';
 import { api } from '@/services/api';
 
 export function DashboardLayout() {
@@ -23,7 +22,6 @@ export function DashboardLayout() {
 
   return (
     <div className="flex min-h-screen bg-[#F8FAF6]">
-      <CurrentLocationSync />
       <DashboardSidebar
         mobileOpen={mobileOpen}
         onCloseMobile={() => setMobileOpen(false)}

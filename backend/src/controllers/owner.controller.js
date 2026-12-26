@@ -38,7 +38,6 @@ import { createNotification } from '../services/notification.service.js';
 import {
   broadcastAvailabilityUpdate,
   broadcastOperatorStatusUpdate,
-  broadcastTrackingStopped,
 } from '../services/realtime.service.js';
 import { enrichOperatorAvailability } from '../services/operator.service.js';
 import { releaseCouponReservation } from '../services/coupon.service.js';
@@ -688,7 +687,6 @@ export const updateOwnerBookingStatus = asyncHandler(async (req, res) => {
           { $set: { status: 'COMPLETED' } }
         );
       }
-      booking.trackingActive = false;
     } else if ([BOOKING_STATUS.ON_THE_WAY, BOOKING_STATUS.IN_PROGRESS].includes(status)) {
       await EquipmentUnit.updateOne(
         { _id: booking.equipmentUnitId },
@@ -698,13 +696,6 @@ export const updateOwnerBookingStatus = asyncHandler(async (req, res) => {
   }
 
   await booking.save();
-  if ([BOOKING_STATUS.RETURNED, BOOKING_STATUS.COMPLETED, BOOKING_STATUS.CANCELLED].includes(booking.bookingStatus)) {
-    broadcastTrackingStopped({
-      bookingId: booking._id,
-      bookingStatus: booking.bookingStatus,
-      actualReturnAt: booking.actualReturnAt,
-    });
-  }
   if (booking.bookingStatus === BOOKING_STATUS.CANCELLED && booking.paymentStatus !== PAYMENT_STATUS.PAID) {
     await releaseCouponReservation(booking);
   }
@@ -775,18 +766,12 @@ export const settleDeposit = asyncHandler(async (req, res) => {
 
   booking.actualReturnAt = actualReturnAt;
   booking.bookingStatus = BOOKING_STATUS.COMPLETED;
-  booking.trackingActive = false;
   booking.statusHistory.push({
     status: BOOKING_STATUS.COMPLETED,
     note: `Deposit settled. Refundable: ₹${calc.refundableAmount}`,
     changedBy: req.user._id,
   });
   await booking.save();
-  broadcastTrackingStopped({
-    bookingId: booking._id,
-    bookingStatus: booking.bookingStatus,
-    actualReturnAt,
-  });
 
   await EquipmentUnit.updateOne(
     { _id: booking.equipmentUnitId },

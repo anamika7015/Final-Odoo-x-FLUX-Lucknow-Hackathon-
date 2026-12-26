@@ -26,7 +26,7 @@ const FOOTER_LINKS = [
       { label: 'Browse Equipment', to: '/marketplace' },
       { label: 'Nearby Equipment', to: '/#nearby-equipment' },
       { label: 'Popular Equipment', to: '/#popular-equipment' },
-      { label: 'How It Works', to: '/#how-it-works' },
+      // { label: 'How It Works', to: '/#how-it-works' },
     ],
   },
   {

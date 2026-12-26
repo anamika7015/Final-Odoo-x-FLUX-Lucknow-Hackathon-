@@ -75,9 +75,6 @@ export const updateOperatorJobStatus = asyncHandler(async (req, res) => {
 
   booking.bookingStatus = status;
   booking.statusHistory.push({ status, note, changedBy: req.user._id });
-  if ([BOOKING_STATUS.RETURNED, BOOKING_STATUS.COMPLETED, BOOKING_STATUS.CANCELLED].includes(status)) {
-    booking.trackingActive = false;
-  }
   await booking.save();
   broadcastAvailabilityUpdate({ equipmentId: booking.equipmentId, ownerId: booking.ownerId, bookingStatus: booking.bookingStatus });
   broadcastOperatorStatusUpdate({

@@ -18,6 +18,8 @@ import {
   Trash2,
   Users,
   UserRoundCheck,
+  Wallet,
+  RefreshCw,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { api } from '@/services/api';
@@ -27,12 +29,13 @@ import { EmptyState, LoadingSkeleton, PageHeader } from '@/components/shared/Fee
 import { formatCurrency, formatDateTime } from '@/lib/utils';
 
 export function AdminDashboard() {
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, isError, refetch } = useQuery({
     queryKey: ['admin-dashboard'],
     queryFn: async () => (await api.get('/admin/dashboard')).data.data,
   });
 
   if (isLoading) return <LoadingSkeleton rows={5} />;
+  if (isError) return <div role="alert" className="card flex flex-wrap items-center justify-between gap-3 p-5 text-sm text-red-700">Could not load the Super Admin Dashboard. Check the connection and retry.<button type="button" onClick={() => refetch()} className="btn-secondary py-1.5 text-xs"><RefreshCw className="h-3.5 w-3.5" /> Retry</button></div>;
   const s = data?.stats || {};
 
   return (
@@ -417,7 +420,7 @@ export function AdminBookingsView() {
         { label: 'Farmer', render: (r) => r.farmerId?.name || '—' },
         { label: 'Total', render: (r) => <strong className="text-[#287A3D]">{formatCurrency(r.pricingSnapshot?.totalAmount)}</strong> },
         { label: 'Status', render: (r) => <StatusBadge status={r.bookingStatus} /> },
-        { label: 'Tracking', render: (r) => <Link className="font-semibold text-[#287A3D] hover:underline" to={`/admin/tracking?bookingId=${r._id}`}>View map</Link> },
+        { label: 'Schedule', render: (r) => <Link className="font-semibold text-[#287A3D] hover:underline" to={`/admin/tracking?bookingId=${r._id}`}>View timeline</Link> },
       ]}
     />
   );
@@ -493,7 +496,7 @@ export function AdminReportsPage() {
     queryKey: ['admin-report-farmers'],
     queryFn: async () => (await api.get('/admin/farmers')).data.data,
   });
-  const { data, isLoading, isError } = useQuery({
+  const { data, isLoading, isError, refetch } = useQuery({
     queryKey: ['admin-reports', filters],
     queryFn: async () => (await api.get('/admin/reports', { params: filters })).data.data,
   });
@@ -536,7 +539,7 @@ export function AdminReportsPage() {
       </form>
 
       {isLoading ? <LoadingSkeleton rows={5} /> : isError ? (
-        <div role="alert" className="card p-5 text-sm text-red-700">Could not load reports for the selected filters.</div>
+        <div role="alert" className="card flex flex-wrap items-center justify-between gap-3 p-5 text-sm text-red-700">Could not load reports for the selected filters. Check the connection and retry.<button type="button" onClick={() => refetch()} className="btn-secondary py-1.5 text-xs"><RefreshCw className="h-3.5 w-3.5" /> Retry</button></div>
       ) : (
         <>
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
@@ -548,10 +551,10 @@ export function AdminReportsPage() {
             <StatCard title="Bookings" value={summary.bookings || 0} subtitle="Matching the selected booking filters" icon={CalendarCheck} tone="earth" />
           </div>
           <div className="grid gap-4 lg:grid-cols-2">
-            <ReportTable title="Bookings by status" rows={data.bookingsByStatus || []} columns={[['Status', (row) => row._id], ['Count', (row) => row.count]]} />
-            <ReportTable title="Payment attempts by status" rows={data.paymentsByStatus || []} columns={[['Status', (row) => row._id], ['Count', (row) => row.count], ['Gross amount', (row) => formatCurrency(row.amount)]]} />
-            <ReportTable title="Bookings by state and district" rows={data.bookingsByRegion || []} columns={[['State', (row) => row._id?.state || '—'], ['District', (row) => row._id?.district || '—'], ['Count', (row) => row.count]]} />
-            <ReportTable title="Top owners by gross paid volume" rows={data.topOwners || []} columns={[['Owner', (row) => row.ownerName || 'Deleted owner'], ['Bookings', (row) => row.bookingCount], ['Gross volume', (row) => formatCurrency(row.grossAmount)]]} />
+            <ReportTable title="Bookings by status" rows={Array.isArray(data?.bookingsByStatus) ? data.bookingsByStatus : []} columns={[['Status', (row) => row._id], ['Count', (row) => row.count]]} />
+            <ReportTable title="Payment attempts by status" rows={Array.isArray(data?.paymentsByStatus) ? data.paymentsByStatus : []} columns={[['Status', (row) => row._id], ['Count', (row) => row.count], ['Gross amount', (row) => formatCurrency(row.amount)]]} />
+            <ReportTable title="Bookings by state and district" rows={Array.isArray(data?.bookingsByRegion) ? data.bookingsByRegion : []} columns={[['State', (row) => row._id?.state || '—'], ['District', (row) => row._id?.district || '—'], ['Count', (row) => row.count]]} />
+            <ReportTable title="Top owners by gross paid volume" rows={Array.isArray(data?.topOwners) ? data.topOwners : []} columns={[['Owner', (row) => row.ownerName || 'Deleted owner'], ['Bookings', (row) => row.bookingCount], ['Gross volume', (row) => formatCurrency(row.grossAmount)]]} />
           </div>
         </>
       )}

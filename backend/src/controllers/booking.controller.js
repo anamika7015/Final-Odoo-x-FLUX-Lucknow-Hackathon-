@@ -31,7 +31,6 @@ import { previewCoupon, releaseCouponReservation, reserveCoupon } from '../servi
 import {
   broadcastAvailabilityUpdate,
   broadcastOperatorStatusUpdate,
-  broadcastTrackingStopped,
 } from '../services/realtime.service.js';
 import { createNotification } from '../services/notification.service.js';
 import { ApiError, asyncHandler, sendSuccess } from '../utils/api.js';
@@ -71,21 +70,14 @@ export const createBooking = asyncHandler(async (req, res) => {
       .select('village district state pincode location')
       .lean()
     : null;
-  const locationSnapshot = (source, coordinates) => source ? {
+  const locationSnapshot = (source) => source ? {
     address: {
       village: source.village || '',
       district: source.district || '',
       state: source.state || '',
       pincode: source.pincode || '',
     },
-    ...(coordinates?.length === 2 ? { coordinates } : {}),
   } : null;
-  const fieldCoordinates = field?.coordinatesCaptured
-    ? field.coordinates?.coordinates
-    : undefined;
-  const deliveryCoordinates = field
-    ? fieldCoordinates
-    : farmerProfile?.location?.coordinates;
   const deliverySource = field || farmerProfile;
   const hasDeliveryAddress = deliverySource && [
     deliverySource.village,
@@ -93,8 +85,8 @@ export const createBooking = asyncHandler(async (req, res) => {
     deliverySource.state,
     deliverySource.pincode,
   ].some(Boolean);
-  const deliveryLocation = hasDeliveryAddress || deliveryCoordinates?.length === 2
-    ? locationSnapshot(deliverySource, deliveryCoordinates)
+  const deliveryLocation = hasDeliveryAddress
+    ? locationSnapshot(deliverySource)
     : null;
   if (deliveryRequested && !deliveryLocation) {
     throw new ApiError(400, 'Select a saved field or complete your profile address before requesting delivery');
@@ -106,9 +98,6 @@ export const createBooking = asyncHandler(async (req, res) => {
       state: listing.location?.state || '',
       pincode: listing.location?.pincode || '',
     },
-    ...(listing.location?.locationCaptured && listing.location.geo?.coordinates?.length === 2
-      ? { coordinates: listing.location.geo.coordinates }
-      : {}),
   };
 
   // Atomic check for an available physical machine unit
@@ -277,7 +266,7 @@ export const listMyBookings = asyncHandler(async (req, res) => {
 export const getBookingById = asyncHandler(async (req, res) => {
   const booking = await Booking.findById(req.params.id)
     .populate('equipmentId', 'name images pricing location operatorIncluded dieselIncluded deliveryAvailable rentalConditions')
-    .populate('equipmentUnitId', 'assetCode condition availabilityStatus currentLocation')
+    .populate('equipmentUnitId', 'assetCode condition availabilityStatus')
     .populate('farmerId', 'name phone email')
     .populate('ownerId', 'name phone email')
     .populate('operatorId', 'name phone')
@@ -317,7 +306,6 @@ export const cancelBooking = asyncHandler(async (req, res) => {
   }
 
   booking.bookingStatus = BOOKING_STATUS.CANCELLED;
-  booking.trackingActive = false;
   booking.cancellationReason = req.body.reason || 'Cancelled by farmer';
   booking.statusHistory.push({
     status: BOOKING_STATUS.CANCELLED,
@@ -328,7 +316,6 @@ export const cancelBooking = asyncHandler(async (req, res) => {
     booking.paymentStatus = PAYMENT_STATUS.REFUND_PENDING;
   }
   await booking.save();
-  broadcastTrackingStopped({ bookingId: booking._id, bookingStatus: booking.bookingStatus });
   broadcastAvailabilityUpdate({ equipmentId: booking.equipmentId, ownerId: booking.ownerId, bookingStatus: booking.bookingStatus });
   if (booking.paymentStatus !== PAYMENT_STATUS.REFUND_PENDING) {
     await releaseCouponReservation(booking);
@@ -366,7 +353,6 @@ export const confirmBookingReturn = asyncHandler(async (req, res) => {
   const actualReturnAt = booking.actualReturnAt || new Date();
   booking.bookingStatus = BOOKING_STATUS.RETURNED;
   booking.actualReturnAt = actualReturnAt;
-  booking.trackingActive = false;
   booking.statusHistory.push({
     status: BOOKING_STATUS.RETURNED,
     note: 'Equipment return confirmed',
@@ -396,11 +382,6 @@ export const confirmBookingReturn = asyncHandler(async (req, res) => {
       status: 'AVAILABLE',
     });
   }
-  broadcastTrackingStopped({
-    bookingId: booking._id,
-    bookingStatus: booking.bookingStatus,
-    actualReturnAt,
-  });
   await createNotification({
     userId: booking.farmerId,
     title: `Equipment Returned: ${booking.bookingNumber}`,
