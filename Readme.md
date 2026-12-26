@@ -1,159 +1,213 @@
-# Brightloop Software — Subscription Management Platform
+# Final — Odoo × FLUX Lucknow Hackathon Project
 
-Enterprise subscription billing SaaS built with React/Vite, Express, and MongoDB.
+A complete walkthrough of the project, from getting started and login to the available modules and development workflow.
 
-## Important Credentials 
+## Project Overview
 
+**Final — Odoo × FLUX Lucknow Hackathon Project** is a hackathon application built to demonstrate an end-to-end user and business workflow. It brings application access, user authentication, dashboard navigation, and core project operations together in one organized system.
 
+> **Note:** Update the environment variables, credentials, and module names below to match the final implementation before deployment.
+
+## Key Features
+
+- Secure user registration and login
+- Role-based access to application features
+- Dashboard for viewing project data and recent activity
+- Organized navigation across main modules
+- Responsive interface for desktop and mobile devices
+- Create, view, update, and manage application records
+- Clear success, validation, and error feedback
+- Environment-based configuration for local and deployed use
+
+## Application Flow
+
+### 1. Registration
+
+1. Open the application URL.
+2. Select **Sign Up** or **Register**.
+3. Enter the required name, email, and password details.
+4. Submit the form to create an account.
+5. You will be redirected to login or automatically signed in.
+
+### 2. Login
+
+1. Open the **Login** page.
+2. Enter your registered email and password.
+3. Submit the form.
+4. After successful authentication, the application opens the dashboard.
+5. Invalid credentials or inactive accounts show an appropriate error message.
+
+### 3. Dashboard
+
+The dashboard is the main entry point after login. It provides navigation to project modules, a summary of available records, and access to authenticated user actions.
+
+### 4. Core Operations
+
+Users can navigate through the application modules, add or update records, review details, and manage data according to their assigned permissions.
+
+### 5. Logout
+
+Use the logout action in the navigation or profile menu to end the session. Protected pages should require login again after logout.
+
+## Permissions
+
+Typical project permissions may include:
+
+| Role | Access |
+| --- | --- |
+| Visitor | Registration and login pages |
+| User | Dashboard and permitted project operations |
+| Admin | User, configuration, and system-level management |
+
+Exact permissions depend on the role and authorization logic implemented in the source code.
+
+## Tech Stack
+
+The final stack can be added here based on the repository implementation. A typical setup may include:
+
+- Frontend: HTML, CSS, JavaScript, React, or another UI framework
+- Backend: Django/Odoo, Node.js, or another server framework
+- Database: PostgreSQL, MySQL, MongoDB, or SQLite
+- Authentication: Session-based or token-based authentication
+- Development tools: Git and a package/build manager
+
+## Project Structure
+
+```text
+project-root/
+├── frontend/       # User interface and client-side logic
+├── backend/        # API, authentication, and business logic
+├── database/       # Database scripts or migration files
+├── public/         # Static assets
+├── tests/          # Automated test files
+├── .env.example    # Example environment variables
+└── README.md       # Project documentation
 ```
-# Optional demo login accounts. Configure email and password per role, then run `cd server && npm run seed:demo`.
 
-# Use unique, strong values meeting the password policy. Demo login stays unavailable until seeded.
+Actual directories may differ depending on the framework used.
 
-DEMO_ADMIN_EMAIL=admin@brightloop.io
-DEMO_ADMIN_PASSWORD=Admin@Brightloop2026!
+## Getting Started
 
-DEMO_STAFF_EMAIL=staff@brightloop.io
-DEMO_STAFF_PASSWORD=Staff@Brightloop2026!
+### Prerequisites
 
-DEMO_CUSTOMER_EMAIL=customer@brightloop.io
-DEMO_CUSTOMER_PASSWORD=Customer@Brightloop2026!
+- Git
+- A supported Node.js, Python, or Odoo environment
+- A compatible database
+- A package manager supported by the project
 
+### Clone the Repository
+
+```bash
+git clone <repository-url>
+cd Final-Odoo-x-FLUX-Lucknow-Hackathon-
 ```
 
-## Delivery status
+### Configuration
 
-Phase 1 delivered architecture, domain/API design, the delivery roadmap, monorepo workspace scaffold, and no-flash light/dark theme tokens.
-
-Phase 2 delivers the Express/MongoDB foundation: environment validation, connection lifecycle, security headers, CORS allowlisting, request IDs, API rate limits, JSON limits, structured errors, graceful shutdown, and health probes. Read [architecture](docs/architecture.md), [data model](docs/data-model.md), [API contract](docs/api-contract.md), [business rules](docs/business-rules.md), and [roadmap](docs/roadmap.md).
-
-Phase 3 delivers authentication: validated customer registration, HTTP-only JWT session cookies, CSRF tokens, session refresh/logout, password-reset tokens, role middleware, and administrator-only staff creation.
-
-Phase 4 delivers product catalog APIs: admin-managed products and variants, server-side dynamic variant pricing, pagination/search/filtering, and immutable-price-ready integer paise amounts.
-
-Phase 5 delivers subscription-plan APIs plus the integrated frontend for the completed modules: registration/sign-in, protected workspace, light/dark/system theme control, products, and billing plans. The UI communicates only with the implemented backend endpoints; future modules are intentionally not shown as completed features.
-
-Phase 6 delivers quotation templates and a subscription lifecycle API: staff can draft and publish quotations from server-priced plan lines, customers can accept only their own published quotations, and staff can atomically convert accepted quotations into subscriptions. Subscription activation, pause/resume, closure, renewal, pagination, ownership checks, and transition history are included. Quotation email delivery remains future work.
-
-Phase 7 delivers tax rules and invoice handling: admins manage date- and product-scoped percentage tax rules; staff generate a draft invoice for a subscription billing period, confirm or cancel it, and download a PDF. Amounts and tax are calculated on the server and snapshotted. A unique subscription-period index prevents duplicate invoices. Automatic due-period dispatch remains future work.
-
-Phase 8 delivers admin discount rules with fixed or percentage values, product or subscription scope, minimum purchase/quantity, active dates, usage limits, automatic application, and quote discount codes. Invoice discount allocation and usage increments are atomic with invoice creation; invoice lines snapshot applied discounts before tax calculation.
-
-Phase 9 delivers append-only payment reconciliation: staff/admin record cash, bank transfer, card, UPI, or other receipts in paise. Partial payments leave an invoice confirmed with a reduced balance; only a zero balance marks it paid. Duplicate references and overpayments are rejected, and customer payment history is ownership-scoped.
-
-## Prerequisites
-
-- Node.js 20.11+ and npm 10+
-- MongoDB replica set / Atlas (needed in Phase 2)
-- Redis (needed in Phase 10)
-
-## Setup
+Create an environment file from the example provided in the project:
 
 ```bash
 cp .env.example .env
+```
+
+Configure database credentials, server host/port, authentication secrets, and other application settings in `.env` or the framework's configuration file.
+
+### Install Dependencies
+
+Use the package manager and framework commands used by this repository. Common examples include:
+
+```bash
 npm install
+# or
+pip install -r requirements.txt
+```
+
+### Run the Application
+
+```bash
 npm run dev
+# or
+python manage.py runserver
+# or
+odoo-bin -c odoo.conf
 ```
 
-Create the initial administrator once MongoDB is running (do not expose this command or its password in deployment logs):
+Then open the local URL printed by the application, normally on `http://localhost:3000`, `http://localhost:8000`, or `http://localhost:8069`.
+
+## Environment Variables
+
+Example variable names:
+
+```env
+APP_URL=http://localhost
+PORT=3000
+DATABASE_URL=<database-connection-string>
+JWT_SECRET=<your-secret-key>
+```
+
+Never commit real passwords, private keys, or production credentials.
+
+## Testing
+
+Run the project's test command after installing dependencies:
 
 ```bash
-npm run bootstrap:admin --workspace=server -- "Brightloop Admin" admin@example.com "Strong!Password1"
+npm test
+# or
+pytest
+# or
+python manage.py test
 ```
 
-## Health endpoints
+## API and Data
 
-- `GET /api/v1/health/live` — process liveness; suitable for the platform liveness probe.
-- `GET /api/v1/health/ready` — returns `200` only when MongoDB is connected; suitable for the readiness probe.
+If the project exposes APIs, document the endpoint, method, authentication requirement, request body, and response format for every route. This should include at least:
 
-## Authentication endpoints
+- Authentication endpoints
+- User or profile endpoints
+- Core business/module endpoints
+- Create, read, update, and delete operations
+- Validation and error responses
 
-- `GET /api/v1/auth/csrf` — issue CSRF cookie/token before cookie-authenticated mutations.
-- `POST /api/v1/auth/register`, `/login`, `/refresh`, `/logout`
-- `POST /api/v1/auth/forgot-password`, `/reset-password`
-- `GET /api/v1/auth/me`
-- `POST /api/v1/auth/staff` — ADMIN only; requires authentication and CSRF token.
+## Security
 
-## Product endpoints
+- Store passwords using a secure hashing mechanism
+- Validate and sanitize all user input
+- Protect protected routes on both frontend and backend
+- Use secure, HTTP-only cookies or well-protected tokens
+- Restrict actions using server-side authorization
+- Keep secrets outside source control
+- Use HTTPS for deployed applications
 
-All product endpoints require authentication. `POST` and `PATCH` endpoints additionally require an ADMIN session and matching CSRF token.
+## Deployment
 
-- `GET/POST /api/v1/products`
-- `GET/PATCH /api/v1/products/:productId`
-- `GET/POST /api/v1/products/:productId/variants`
-- `PATCH /api/v1/products/:productId/variants/:variantId`
+1. Build the frontend and/or prepare the backend release.
+2. Set production environment variables.
+3. Create and migrate the production database.
+4. Configure HTTPS and domain routing.
+5. Run database backups and health checks.
+6. Deploy the application and verify login, navigation, and core operations.
 
-## Plan endpoints
+## Contribution
 
-All plan endpoints require authentication. Create and update require an ADMIN session and matching CSRF token.
+1. Fork or create a branch from the main repository.
+2. Create a focused feature or bug-fix branch.
+3. Make and test your changes.
+4. Commit with a clear message.
+5. Open a pull request describing the update.
 
-- `GET/POST /api/v1/plans`
-- `GET/PATCH /api/v1/plans/:planId`
+## Troubleshooting
 
-## Quotation and subscription endpoints
+- **Application will not start:** Check runtime versions and dependency installation.
+- **Database connection fails:** Verify the database URL and service status.
+- **Login fails:** Check credentials, authentication configuration, and backend logs.
+- **Page is not accessible:** Confirm the route and the user's assigned role.
+- **Environment changes are ignored:** Restart the server after updating `.env`.
 
-All endpoints require an authenticated session. Mutations require the CSRF token. Staff/admin create templates and quotations; customers can list/read/accept only quotations and subscriptions tied to their account.
+## License
 
-- `GET/POST /api/v1/quotations/templates`
-- `GET/POST /api/v1/quotations`
-- `GET /api/v1/quotations/:id`
-- `POST /api/v1/quotations/:id/publish` (ADMIN/STAFF)
-- `POST /api/v1/quotations/:id/accept` (owner or staff)
-- `POST /api/v1/quotations/:id/convert` (ADMIN/STAFF; transactional, one time)
-- `GET /api/v1/subscriptions` and `GET /api/v1/subscriptions/:id`
-- `POST /api/v1/subscriptions/:id/:action` where action is `activate`, `pause`, `resume`, `close`, or `renew`
+Add your project's license information here.
 
-## Tax and invoice endpoints
+## Hackathon Team
 
-Tax reads require a session; only admins can create or update tax rules. Invoice reads and PDFs are restricted to the owning customer or internal staff. Staff/admin create and transition invoices with CSRF protection.
-
-- `GET/POST /api/v1/taxes`, `PATCH /api/v1/taxes/:taxId`
-- `GET /api/v1/invoices`
-- `POST /api/v1/invoices/from-subscription` with `subscription`, `periodStart`, and optional `dueDate`
-- `GET /api/v1/invoices/:invoiceId`, `GET /api/v1/invoices/:invoiceId/pdf`
-- `POST /api/v1/invoices/:invoiceId/confirm` or `/cancel`
-
-## Payment endpoints
-
-Staff/admin can record payments against confirmed invoices. Payments are append-only; partial payments keep the invoice confirmed with an outstanding balance, and the final allocation marks it paid. Customers can read only their own payment history.
-
-- `GET /api/v1/payments`
-- `POST /api/v1/payments` with invoice, amount in paise, method, date, optional reference, and note
-- `GET /api/v1/payments/:paymentId`
-
-## Discount endpoints
-
-Authenticated staff can view rules; only admins can create or update them.
-
-- `GET /api/v1/discounts`
-- `POST /api/v1/discounts`
-- `PATCH /api/v1/discounts/:discountId`
-
-## Frontend API configuration
-
-The client defaults to `http://localhost:5000/api/v1`. To use another API base URL, set `VITE_API_URL` in `client/.env.local`.
-
-## Demo accounts and sample data
-
-Set `DEMO_ADMIN_EMAIL`, `DEMO_ADMIN_PASSWORD`, `DEMO_CUSTOMER_EMAIL`, and `DEMO_CUSTOMER_PASSWORD` in `server/.env` (or the root `.env`). Use unique passwords meeting the normal account password policy. Demo login remains disabled until these accounts and the sample data have been seeded.
-
-```bash
-npm run seed:demo --workspace=server
-```
-
-The seed command is idempotent and refuses to overwrite accounts that are not already marked as demo accounts. It is disabled in production. To remove the seeded records in a development/test database, run:
-
-```bash
-CONFIRM_DEMO_RESET=DELETE_DEMO_DATA npm run reset:demo --workspace=server
-```
-
-The reset command refuses production and requires the explicit confirmation value. Keep demo credentials out of production configuration.
-
-## Verification
-
-```bash
-npm run test --workspace=server
-npm run build
-```
-
-See [the functionality audit](docs/functionality-audit.md) and [roadmap](docs/roadmap.md) for the current implementation status.
+Add participant names, roles, and contribution details here.
