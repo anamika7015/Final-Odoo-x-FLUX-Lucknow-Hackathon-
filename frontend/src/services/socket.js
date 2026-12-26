@@ -5,7 +5,15 @@ let socketInstance = null;
 
 export function connectSocket(accessToken) {
   if (!accessToken) return null;
-  if (socketInstance?.connected) return socketInstance;
+  if (socketInstance) {
+    if (socketInstance.auth?.token !== accessToken) {
+      socketInstance.auth = { ...socketInstance.auth, token: accessToken };
+      socketInstance.disconnect().connect();
+    } else if (!socketInstance.connected) {
+      socketInstance.connect();
+    }
+    return socketInstance;
+  }
 
   socketInstance = io(SOCKET_URL, {
     auth: { token: accessToken },

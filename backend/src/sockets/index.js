@@ -41,8 +41,12 @@ export function initSockets(httpServer) {
       if (!token) return next(new Error('Authentication required'));
 
       const payload = jwt.verify(token, env.jwtAccessSecret);
-      const user = await User.findById(payload.sub).select('_id name role accountStatus').lean();
-      if (!user || user.accountStatus === 'SUSPENDED') {
+      const user = await User.findById(payload.sub).select('_id name role accountStatus +authVersion').lean();
+      if (
+        !user ||
+        user.accountStatus === 'SUSPENDED' ||
+        (payload.authVersion || 0) !== (user.authVersion || 0)
+      ) {
         return next(new Error('Unauthorized'));
       }
       socket.user = user;
@@ -55,6 +59,9 @@ export function initSockets(httpServer) {
   io.on('connection', (socket) => {
     const userId = String(socket.user._id);
     socket.join(`user:${userId}`);
+    socket.join('availability:public');
+    if (socket.user.role === ROLES.OWNER) socket.join(`owner:${userId}`);
+    if (socket.user.role === ROLES.SUPER_ADMIN) socket.join('admin:availability');
 
     socket.on('tracking:join', async ({ bookingId }) => {
       try {

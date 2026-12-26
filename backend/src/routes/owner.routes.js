@@ -24,11 +24,19 @@ import {
   uploadEquipmentImages,
   upsertOwnerProfile,
 } from '../controllers/owner.controller.js';
+import {
+  createEquipmentCategory,
+  deleteEquipmentCategory,
+  listManagedEquipmentCategories,
+  updateEquipmentCategory,
+} from '../controllers/category.controller.js';
 import { authenticate, authorize } from '../middleware/auth.js';
 import { uploadImages, verifyUploadedFileContents } from '../middleware/upload.js';
 import { validate } from '../middleware/validate.js';
 import {
   bookingStatusUpdateSchema,
+  equipmentCategoryCreateSchema,
+  equipmentCategoryUpdateSchema,
   depositSettleSchema,
   equipmentCreateSchema,
   equipmentUpdateSchema,
@@ -47,6 +55,10 @@ router.post('/profile', validate(ownerOnboardingSchema), upsertOwnerProfile);
 router.get('/me', getOwnerProfile);
 router.patch('/me', validate(ownerOnboardingSchema), upsertOwnerProfile);
 router.post('/profile/avatar', uploadImages.single('avatar'), verifyUploadedFileContents, uploadOwnerAvatar);
+router.get('/categories', listManagedEquipmentCategories);
+router.post('/categories', validate(equipmentCategoryCreateSchema), createEquipmentCategory);
+router.patch('/categories/:id', validate(equipmentCategoryUpdateSchema), updateEquipmentCategory);
+router.delete('/categories/:id', deleteEquipmentCategory);
 
 router.get('/dashboard', getOwnerDashboard);
 router.post('/equipment', validate(equipmentCreateSchema), createEquipment);

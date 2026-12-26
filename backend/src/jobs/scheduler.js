@@ -1,7 +1,9 @@
 import cron from 'node-cron';
 import { env } from '../config/env.js';
 import { BOOKING_STATUS, NOTIFICATION_TYPES, UNIT_AVAILABILITY } from '../constants/index.js';
-import { Booking, EquipmentUnit } from '../models/index.js';
+import { Booking, Coupon, EquipmentUnit, MaintenanceRecord } from '../models/index.js';
+import { releaseCouponReservation } from '../services/coupon.service.js';
+import { broadcastAvailabilityUpdate } from '../services/realtime.service.js';
 import { createNotification, HINDI_TEMPLATES } from '../services/notification.service.js';
 
 export async function expireUnpaidBookingHolds() {
@@ -9,12 +11,14 @@ export async function expireUnpaidBookingHolds() {
   const expired = await Booking.find({
     bookingStatus: BOOKING_STATUS.PENDING_PAYMENT,
     holdExpiresAt: { $lte: now },
-  }).select('_id equipmentUnitId bookingNumber farmerId');
+  }).select('_id equipmentUnitId bookingNumber farmerId couponId couponUsageStatus');
 
   for (const booking of expired) {
     booking.bookingStatus = BOOKING_STATUS.EXPIRED;
     booking.statusHistory.push({ status: BOOKING_STATUS.EXPIRED, note: 'Payment hold expired automatically' });
     await booking.save();
+    await releaseCouponReservation(booking);
+    broadcastAvailabilityUpdate({ equipmentId: booking.equipmentId, ownerId: booking.ownerId, bookingStatus: booking.bookingStatus });
 
     await EquipmentUnit.updateOne(
       { _id: booking.equipmentUnitId, activeBookingId: booking._id },
@@ -22,6 +26,46 @@ export async function expireUnpaidBookingHolds() {
     );
   }
   return expired.length;
+}
+
+export async function expireCoupons() {
+  const result = await Coupon.updateMany(
+    { status: 'ACTIVE', expiresAt: { $lte: new Date() } },
+    { $set: { status: 'EXPIRED' } }
+  );
+  return result.modifiedCount;
+}
+
+export async function completeExpiredMaintenance() {
+  const now = new Date();
+  const records = await MaintenanceRecord.find({
+    status: { $in: ['SCHEDULED', 'IN_PROGRESS'] },
+    maintenanceEndAt: { $lte: now },
+  }).select('_id equipmentUnitId ownerId').lean();
+  for (const record of records) {
+    const updated = await MaintenanceRecord.updateOne(
+      { _id: record._id, status: { $in: ['SCHEDULED', 'IN_PROGRESS'] } },
+      { $set: { status: 'COMPLETED' } }
+    );
+    if (!updated.modifiedCount) continue;
+    const otherMaintenance = await MaintenanceRecord.exists({
+      equipmentUnitId: record.equipmentUnitId,
+      status: { $in: ['SCHEDULED', 'IN_PROGRESS'] },
+      maintenanceEndAt: { $gt: now },
+    });
+    if (!otherMaintenance) {
+      const unit = await EquipmentUnit.findOneAndUpdate(
+        {
+          _id: record.equipmentUnitId,
+          availabilityStatus: { $in: [UNIT_AVAILABILITY.MAINTENANCE, UNIT_AVAILABILITY.BREAKDOWN] },
+        },
+        { $set: { availabilityStatus: UNIT_AVAILABILITY.AVAILABLE } },
+        { new: true }
+      ).select('listingId').lean();
+      if (unit) broadcastAvailabilityUpdate({ equipmentId: unit.listingId, ownerId: record.ownerId });
+    }
+  }
+  return records.length;
 }
 
 export async function processReturnRemindersAndOverdue() {
@@ -114,6 +158,8 @@ export function startScheduler() {
   cron.schedule('*/5 * * * *', async () => {
     try {
       await expireUnpaidBookingHolds();
+      await expireCoupons();
+      await completeExpiredMaintenance();
       await processReturnRemindersAndOverdue();
     } catch (err) {
       console.warn('[Cron] Scheduler run error:', err.message);

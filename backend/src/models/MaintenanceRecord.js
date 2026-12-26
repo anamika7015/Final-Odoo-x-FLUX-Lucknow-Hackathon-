@@ -13,6 +13,8 @@ const maintenanceRecordSchema = new mongoose.Schema(
     cost: { type: Number, min: 0, default: 0 },
     serviceDate: { type: Date, required: true, default: Date.now },
     nextServiceDueDate: { type: Date },
+    maintenanceStartAt: { type: Date, default: null },
+    maintenanceEndAt: { type: Date, default: null },
     engineHours: { type: Number, min: 0, default: 0 },
     mechanicName: { type: String, trim: true, default: '' },
     mechanicPhone: { type: String, trim: true, default: '' },

@@ -7,8 +7,8 @@ import {
   ROLES,
   UNIT_AVAILABILITY,
 } from '../constants/index.js';
-import { Booking, EquipmentCategory, EquipmentListing, EquipmentUnit, OwnerProfile, User } from '../models/index.js';
-import { countAvailableUnits } from '../services/booking.service.js';
+import { Booking, Coupon, EquipmentCategory, EquipmentListing, EquipmentUnit, MaintenanceRecord, OwnerProfile, User } from '../models/index.js';
+import { countAvailableUnits, findNextAvailableDate, getMaintenanceInterval } from '../services/booking.service.js';
 import { POPULAR_RENTAL_BOOKING_STATUSES, rankListingsByBookingCount } from '../services/marketplace.service.js';
 import { ApiError, asyncHandler, buildPagination, sendSuccess } from '../utils/api.js';
 
@@ -35,7 +35,11 @@ export const listPublicEquipment = asyncHandler(async (req, res) => {
     limit = 12,
   } = req.query;
 
-  const filter = { status: EQUIPMENT_STATUS.APPROVED };
+  const activeCategoryIds = await EquipmentCategory.find({ isActive: true }).distinct('_id');
+  const filter = {
+    status: EQUIPMENT_STATUS.APPROVED,
+    categoryId: { $in: activeCategoryIds },
+  };
   const inactiveOwnerIds = await getInactiveOwnerIds();
   if (inactiveOwnerIds.length) filter.ownerId = { $nin: inactiveOwnerIds };
   const hasCoordinates = lat !== undefined && lng !== undefined;
@@ -58,6 +62,9 @@ export const listPublicEquipment = asyncHandler(async (req, res) => {
   }
   if (category) {
     if (category.match(/^[0-9a-fA-F]{24}$/)) {
+      if (!activeCategoryIds.some((id) => String(id) === category)) {
+        return sendSuccess(res, { data: [], pagination: buildPagination({ page, limit, total: 0 }) });
+      }
       filter.categoryId = new mongoose.Types.ObjectId(category);
     } else {
       const categoryAliases = {
@@ -78,7 +85,10 @@ export const listPublicEquipment = asyncHandler(async (req, res) => {
         'small-agricultural-tools': ['small-agricultural-tools'],
       };
       const aliases = categoryAliases[category.toLowerCase()] || [category.toLowerCase()];
-      const cats = await EquipmentCategory.find({ slug: { $in: aliases } }).select('_id').lean();
+      const cats = await EquipmentCategory.find({
+        isActive: true,
+        slug: { $in: aliases },
+      }).select('_id').lean();
       if (cats.length) {
         filter.categoryId = cats.length === 1 ? cats[0]._id : { $in: cats.map((cat) => cat._id) };
       } else {
@@ -100,9 +110,24 @@ export const listPublicEquipment = asyncHandler(async (req, res) => {
     ];
   }
   if (minPrice !== undefined || maxPrice !== undefined) {
-    filter['pricing.amount'] = {};
-    if (minPrice !== undefined && minPrice !== '') filter['pricing.amount'].$gte = Number(minPrice);
-    if (maxPrice !== undefined && maxPrice !== '') filter['pricing.amount'].$lte = Number(maxPrice);
+    const priceAfterOffer = {
+      $multiply: [
+        '$pricing.amount',
+        { $subtract: [1, { $divide: [{ $ifNull: ['$pricing.offerPercent', 0] }, 100] }] },
+      ],
+    };
+    const constraints = [];
+    if (minPrice !== undefined && minPrice !== '') {
+      const minimum = Number(minPrice);
+      if (!Number.isFinite(minimum) || minimum < 0) throw new ApiError(400, 'Minimum price must be a non-negative number');
+      constraints.push({ $gte: [priceAfterOffer, minimum] });
+    }
+    if (maxPrice !== undefined && maxPrice !== '') {
+      const maximum = Number(maxPrice);
+      if (!Number.isFinite(maximum) || maximum < 0) throw new ApiError(400, 'Maximum price must be a non-negative number');
+      constraints.push({ $lte: [priceAfterOffer, maximum] });
+    }
+    if (constraints.length) filter.$expr = { $and: constraints };
   }
   if (unit) filter['pricing.unit'] = unit;
   if (operatorIncluded === 'true') filter.operatorIncluded = true;
@@ -218,29 +243,47 @@ export const listPublicEquipment = asyncHandler(async (req, res) => {
       .lean(),
     EquipmentUnit.find({
       listingId: { $in: listingIds },
-      availabilityStatus: {
-        $nin: [UNIT_AVAILABILITY.MAINTENANCE, UNIT_AVAILABILITY.BREAKDOWN, UNIT_AVAILABILITY.RETIRED],
-      },
-    }).select('listingId availabilityStatus').lean(),
+      availabilityStatus: { $ne: UNIT_AVAILABILITY.RETIRED },
+    }).select('_id listingId availabilityStatus').lean(),
   ]);
 
   const ownerMap = new Map(owners.map((o) => [String(o.userId), o]));
   const now = new Date();
   const unitIds = unitCounts.map((unit) => unit._id);
-  const currentBookings = await Booking.find({
+  const scheduleBookings = await Booking.find({
     equipmentUnitId: { $in: unitIds },
     bookingStatus: { $in: ACTIVE_HOLD_STATUSES },
-    startDate: { $lte: now },
     endDate: { $gt: now },
     $or: [{ bookingStatus: { $ne: BOOKING_STATUS.PENDING_PAYMENT } }, { holdExpiresAt: { $gt: now } }],
-  }).select('equipmentUnitId').lean();
-  const occupiedUnitIds = new Set(currentBookings.map((booking) => String(booking.equipmentUnitId)));
+  }).select('equipmentUnitId startDate endDate').lean();
+  const occupiedUnitIds = new Set(scheduleBookings
+    .filter((booking) => booking.startDate <= now && booking.endDate > now)
+    .map((booking) => String(booking.equipmentUnitId)));
+  const maintenanceRecords = await MaintenanceRecord.find({
+    equipmentUnitId: { $in: unitIds },
+    status: { $ne: 'CANCELLED' },
+  }).select('equipmentUnitId serviceDate maintenanceStartAt maintenanceEndAt downtimeHours status').lean();
+  const couponCandidates = await Coupon.find({
+    ownerId: { $in: [null, ...ownerIds] },
+    status: 'ACTIVE',
+    validFrom: { $lte: now },
+    expiresAt: { $gt: now },
+    $or: [{ usageLimit: null }, { $expr: { $lt: ['$usageCount', '$usageLimit'] } }],
+  }).select('code discountPercent expiresAt ownerId equipmentIds categoryIds').lean();
   const unitMap = new Map();
   for (const unit of unitCounts) {
     const key = String(unit.listingId);
     const stats = unitMap.get(key) || { totalUnits: 0, availableUnits: 0 };
     stats.totalUnits += 1;
-    if (unit.availabilityStatus !== UNIT_AVAILABILITY.IN_USE && !occupiedUnitIds.has(String(unit._id))) {
+    if (
+      ![
+        UNIT_AVAILABILITY.IN_USE,
+        UNIT_AVAILABILITY.MAINTENANCE,
+        UNIT_AVAILABILITY.BREAKDOWN,
+        UNIT_AVAILABILITY.RETIRED,
+      ].includes(unit.availabilityStatus) &&
+      !occupiedUnitIds.has(String(unit._id))
+    ) {
       stats.availableUnits += 1;
     }
     unitMap.set(key, stats);
@@ -255,6 +298,27 @@ export const listPublicEquipment = asyncHandler(async (req, res) => {
       : hasCoordinates && Number.isFinite(itemLat) && Number.isFinite(itemLng)
         ? haversineDistanceKm(latitude, longitude, itemLat, itemLng)
       : undefined;
+    const listingUnits = unitCounts.filter((unit) => String(unit.listingId) === String(item._id));
+    const nextAvailableAt = findNextAvailableDate({
+      units: listingUnits,
+      bookings: scheduleBookings,
+      maintenanceRecords,
+      now,
+    });
+    const availableCoupons = couponCandidates.filter((coupon) =>
+      (!coupon.ownerId || String(coupon.ownerId) === String(item.ownerId)) &&
+      (!coupon.equipmentIds.length || coupon.equipmentIds.some((id) => String(id) === String(item._id))) &&
+      (!coupon.categoryIds.length || coupon.categoryIds.some((id) => String(id) === String(item.categoryId?._id || item.categoryId)))
+    ).slice(0, 3).map(({ code, discountPercent, expiresAt }) => ({ code, discountPercent, expiresAt }));
+    const hasCurrentBooking = scheduleBookings.some((booking) =>
+      booking.startDate <= now && booking.endDate > now &&
+      listingUnits.some((unit) => String(unit._id) === String(booking.equipmentUnitId))
+    );
+    const hasCurrentMaintenance = maintenanceRecords.some((record) => {
+      const interval = getMaintenanceInterval(record);
+      return listingUnits.some((unit) => String(unit._id) === String(record.equipmentUnitId)) &&
+        interval.start <= now && (!interval.end || interval.end > now);
+    });
     return {
       ...Object.fromEntries(Object.entries(item).filter(([key]) => key !== 'distanceMeters')),
       ...(distanceKm !== undefined ? { distanceKm: Number(distanceKm.toFixed(1)) } : {}),
@@ -266,7 +330,18 @@ export const listPublicEquipment = asyncHandler(async (req, res) => {
         totalUnits: unitStats.totalUnits,
         availableUnits: unitStats.availableUnits,
         isAvailable: unitStats.availableUnits > 0,
+        nextAvailableAt,
+        status: unitStats.availableUnits > 0
+          ? 'AVAILABLE'
+          : hasCurrentMaintenance
+            ? 'MAINTENANCE'
+            : hasCurrentBooking
+              ? 'BOOKED'
+              : nextAvailableAt
+                ? 'UPCOMING'
+                : 'UNAVAILABLE',
       },
+      availableCoupons,
     };
   });
   return sendSuccess(res, {
@@ -432,7 +507,7 @@ export const getEquipmentAvailability = asyncHandler(async (req, res) => {
   const listingId = req.params.id;
   const units = await EquipmentUnit.find({
     listingId,
-    availabilityStatus: { $nin: [UNIT_AVAILABILITY.MAINTENANCE, UNIT_AVAILABILITY.BREAKDOWN, UNIT_AVAILABILITY.RETIRED] },
+    availabilityStatus: { $ne: UNIT_AVAILABILITY.RETIRED },
   })
     .select('_id assetCode availabilityStatus')
     .lean();
@@ -456,11 +531,49 @@ export const getEquipmentAvailability = asyncHandler(async (req, res) => {
   const availableUnitsForPeriod = hasPeriod
     ? await countAvailableUnits({ listingId, startDate, endDate })
     : undefined;
+  const maintenanceRecords = await MaintenanceRecord.find({
+    equipmentUnitId: { $in: unitIds },
+    status: { $ne: 'CANCELLED' },
+  }).select('equipmentUnitId serviceDate maintenanceStartAt maintenanceEndAt downtimeHours status').lean();
+  const nextAvailableAt = findNextAvailableDate({
+    units,
+    bookings,
+    maintenanceRecords,
+    now,
+    durationMs: hasPeriod ? endDate.getTime() - startDate.getTime() : undefined,
+  });
+  const calendarStart = new Date(now);
+  calendarStart.setUTCHours(0, 0, 0, 0);
+  const availabilityCalendar = Array.from({ length: 60 }, (_, dayIndex) => {
+    const dayStart = new Date(calendarStart.getTime() + dayIndex * 24 * 60 * 60 * 1000);
+    const dayEnd = new Date(dayStart.getTime() + 24 * 60 * 60 * 1000);
+    const availableUnits = units.filter((unit) => {
+      if ([UNIT_AVAILABILITY.BREAKDOWN, UNIT_AVAILABILITY.RETIRED].includes(unit.availabilityStatus)) return false;
+      const unitMaintenance = maintenanceRecords.filter((record) => String(record.equipmentUnitId) === String(unit._id));
+      if (
+        [UNIT_AVAILABILITY.MAINTENANCE, UNIT_AVAILABILITY.BREAKDOWN].includes(unit.availabilityStatus) &&
+        unitMaintenance.length === 0
+      ) return false;
+      const hasBooking = bookings.some((booking) =>
+        String(booking.equipmentUnitId) === String(unit._id) &&
+        booking.startDate < dayEnd &&
+        booking.endDate > dayStart
+      );
+      const hasMaintenance = unitMaintenance.some((record) => {
+        const interval = getMaintenanceInterval(record);
+        return interval.start < dayEnd && (!interval.end || interval.end > dayStart);
+      });
+      return !hasBooking && !hasMaintenance;
+    }).length;
+    return { date: dayStart.toISOString().slice(0, 10), availableUnits };
+  });
 
   return sendSuccess(res, {
     message: 'Availability fetched',
     data: {
       totalActiveUnits: units.length,
+      nextAvailableAt,
+      availabilityCalendar,
       ...(hasPeriod ? { availableUnitsForPeriod, periodStart: startDate, periodEnd: endDate } : {}),
       bookedSlots: bookings.map((b) => ({
         equipmentUnitId: b.equipmentUnitId,
@@ -468,6 +581,12 @@ export const getEquipmentAvailability = asyncHandler(async (req, res) => {
         endDate: b.endDate,
         status: b.bookingStatus,
         holdExpiresAt: b.holdExpiresAt,
+      })),
+      maintenanceSlots: maintenanceRecords.map((record) => ({
+        equipmentUnitId: record.equipmentUnitId,
+        startDate: record.maintenanceStartAt || record.serviceDate,
+        endDate: record.maintenanceEndAt || null,
+        status: record.status,
       })),
     },
   });

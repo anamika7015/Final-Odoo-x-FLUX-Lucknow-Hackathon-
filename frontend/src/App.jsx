@@ -2,11 +2,13 @@ import { lazy, Suspense, useEffect } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { useDispatch, useSelector } from 'react-redux';
 import { Toaster } from 'sonner';
+import { useQueryClient } from '@tanstack/react-query';
 import { clearAuth, setCredentials, setInitialized, setUser } from '@/app/store';
 import { api, bindAuthCallbacks } from '@/services/api';
 import { PublicLayout } from '@/layouts/PublicLayout';
 import { DashboardLayout } from '@/layouts/DashboardLayout';
 import { ProtectedRoute } from '@/routes/ProtectedRoute';
+import { connectSocket, disconnectSocket } from '@/services/socket';
 
 const LoginPage = lazy(() => import('@/features/auth/LoginPage').then((m) => ({ default: m.LoginPage })));
 const RegisterPage = lazy(() => import('@/features/auth/AuthForms').then((m) => ({ default: m.RegisterPage })));
@@ -18,6 +20,8 @@ const EquipmentDetailPage = lazy(() => import('@/features/marketplace/EquipmentD
 const NotificationsPage = lazy(() => import('@/features/notifications/NotificationsPage').then((m) => ({ default: m.NotificationsPage })));
 const SettingsPage = lazy(() => import('@/features/shared/SettingsPage').then((m) => ({ default: m.SettingsPage })));
 const InfoPage = lazy(() => import('@/features/shared/InfoPage').then((m) => ({ default: m.InfoPage })));
+const CategoryManagementPage = lazy(() => import('@/features/shared/ManagementPages').then((m) => ({ default: m.CategoryManagementPage })));
+const CouponManagementPage = lazy(() => import('@/features/shared/ManagementPages').then((m) => ({ default: m.CouponManagementPage })));
 const FarmerDashboard = lazy(() => import('@/features/farmer/FarmerDashboard').then((m) => ({ default: m.FarmerDashboard })));
 const FarmerBookingsPage = lazy(() => import('@/features/farmer/FarmerBookingsPage').then((m) => ({ default: m.FarmerBookingsPage })));
 const FarmerFieldsPage = lazy(() => import('@/features/farmer/FarmerFieldsPage').then((m) => ({ default: m.FarmerFieldsPage })));
@@ -39,6 +43,7 @@ const AdminDashboard = lazy(() => import('@/features/admin/AdminPages').then((m)
 const AdminEquipmentPage = lazy(() => import('@/features/admin/AdminPages').then((m) => ({ default: m.AdminEquipmentPage })));
 const AdminOwnersPage = lazy(() => import('@/features/admin/AdminPages').then((m) => ({ default: m.AdminOwnersPage })));
 const AdminFarmersView = lazy(() => import('@/features/admin/AdminPages').then((m) => ({ default: m.AdminFarmersView })));
+const AdminOperatorsView = lazy(() => import('@/features/admin/AdminPages').then((m) => ({ default: m.AdminOperatorsView })));
 const AdminBookingsView = lazy(() => import('@/features/admin/AdminPages').then((m) => ({ default: m.AdminBookingsView })));
 const AdminPaymentsView = lazy(() => import('@/features/admin/AdminPages').then((m) => ({ default: m.AdminPaymentsView })));
 const DhartiAIWidget = lazy(() => import('@/components/dharti-ai/DhartiAIWidget').then((m) => ({ default: m.DhartiAIWidget })));
@@ -49,6 +54,7 @@ function RouteContent({ children }) {
 
 export default function App() {
   const dispatch = useDispatch();
+  const queryClient = useQueryClient();
   const accessToken = useSelector((state) => state.auth.accessToken);
 
   useEffect(() => {
@@ -64,6 +70,41 @@ export default function App() {
   }, [dispatch]);
 
   useEffect(() => {
+    if (!accessToken) {
+      disconnectSocket();
+      return undefined;
+    }
+    const socket = connectSocket(accessToken);
+    if (!socket) return undefined;
+    const onAvailabilityUpdate = ({ equipmentId } = {}) => {
+      [
+        ['marketplace-equipment'],
+        ['home-equipment'],
+        ['nearby-equipment'],
+        ['popular-equipment'],
+        ['owner-equipment'],
+        ['owner-bookings'],
+        ['admin-equipment'],
+        ['/admin/bookings'],
+      ].forEach((queryKey) => queryClient.invalidateQueries({ queryKey }));
+      if (equipmentId) {
+        queryClient.invalidateQueries({ queryKey: ['equipment-detail', equipmentId] });
+        queryClient.invalidateQueries({ queryKey: ['equipment-availability', equipmentId] });
+      }
+    };
+    const onOperatorUpdate = () => {
+      queryClient.invalidateQueries({ queryKey: ['owner-operators'] });
+      queryClient.invalidateQueries({ queryKey: ['/admin/operators'] });
+    };
+    socket.on('availability:updated', onAvailabilityUpdate);
+    socket.on('operator:status:updated', onOperatorUpdate);
+    return () => {
+      socket.off('availability:updated', onAvailabilityUpdate);
+      socket.off('operator:status:updated', onOperatorUpdate);
+    };
+  }, [accessToken, queryClient]);
+
+  useEffect(() => {
     let mounted = true;
     async function bootstrapSession() {
       if (!accessToken) {
@@ -73,8 +114,10 @@ export default function App() {
       try {
         const res = await api.get('/auth/me');
         if (mounted) dispatch(setUser(res.data.data.user));
-      } catch {
-        if (mounted) dispatch(clearAuth());
+      } catch (error) {
+        if (!mounted) return;
+        if (error.response?.status === 401) dispatch(clearAuth());
+        else dispatch(setInitialized(true));
       }
     }
     bootstrapSession();
@@ -128,6 +171,9 @@ export default function App() {
           <Route path="/owner/business-profile" element={<ProtectedRoute allowedRoles={['OWNER', 'SUPER_ADMIN']}><OwnerOnboardingPage /></ProtectedRoute>} />
           <Route path="/owner/equipment" element={<ProtectedRoute allowedRoles={['OWNER', 'SUPER_ADMIN']}><OwnerEquipmentPage /></ProtectedRoute>} />
           <Route path="/owner/equipment/new" element={<ProtectedRoute allowedRoles={['OWNER', 'SUPER_ADMIN']}><OwnerAddEquipmentPage /></ProtectedRoute>} />
+          <Route path="/owner/equipment/:id/edit" element={<ProtectedRoute allowedRoles={['OWNER', 'SUPER_ADMIN']}><OwnerAddEquipmentPage /></ProtectedRoute>} />
+          <Route path="/owner/categories" element={<ProtectedRoute allowedRoles={['OWNER', 'SUPER_ADMIN']}><CategoryManagementPage baseUrl="/owners/categories" title="Equipment Categories" /></ProtectedRoute>} />
+          <Route path="/owner/coupons" element={<ProtectedRoute allowedRoles={['OWNER', 'SUPER_ADMIN']}><CouponManagementPage title="My Coupons" /></ProtectedRoute>} />
           <Route path="/owner/bookings" element={<ProtectedRoute allowedRoles={['OWNER', 'SUPER_ADMIN']}><OwnerBookingsPage /></ProtectedRoute>} />
           <Route path="/owner/operators" element={<ProtectedRoute allowedRoles={['OWNER', 'SUPER_ADMIN']}><OwnerOperatorsPage /></ProtectedRoute>} />
           <Route path="/owner/tracking" element={<ProtectedRoute allowedRoles={['OWNER', 'SUPER_ADMIN']}><FarmerTrackingPage /></ProtectedRoute>} />
@@ -148,9 +194,10 @@ export default function App() {
           <Route path="/admin/farmers" element={<ProtectedRoute allowedRoles={['SUPER_ADMIN']}><AdminFarmersView /></ProtectedRoute>} />
           <Route path="/admin/owners" element={<ProtectedRoute allowedRoles={['SUPER_ADMIN']}><AdminOwnersPage /></ProtectedRoute>} />
           <Route path="/admin/verifications" element={<Navigate to="/admin/owners" replace />} />
-          <Route path="/admin/operators" element={<ProtectedRoute allowedRoles={['SUPER_ADMIN']}><AdminFarmersView /></ProtectedRoute>} />
+          <Route path="/admin/operators" element={<ProtectedRoute allowedRoles={['SUPER_ADMIN']}><AdminOperatorsView /></ProtectedRoute>} />
           <Route path="/admin/equipment" element={<ProtectedRoute allowedRoles={['SUPER_ADMIN']}><AdminEquipmentPage /></ProtectedRoute>} />
-          <Route path="/admin/categories" element={<ProtectedRoute allowedRoles={['SUPER_ADMIN']}><AdminEquipmentPage /></ProtectedRoute>} />
+          <Route path="/admin/categories" element={<ProtectedRoute allowedRoles={['SUPER_ADMIN']}><CategoryManagementPage baseUrl="/admin/categories" title="Global Equipment Categories" /></ProtectedRoute>} />
+          <Route path="/admin/coupons" element={<ProtectedRoute allowedRoles={['SUPER_ADMIN']}><CouponManagementPage title="Platform Coupon Management" /></ProtectedRoute>} />
           <Route path="/admin/bookings" element={<ProtectedRoute allowedRoles={['SUPER_ADMIN']}><AdminBookingsView /></ProtectedRoute>} />
           <Route path="/admin/payments" element={<ProtectedRoute allowedRoles={['SUPER_ADMIN']}><AdminPaymentsView /></ProtectedRoute>} />
           <Route path="/admin/reports" element={<ProtectedRoute allowedRoles={['SUPER_ADMIN']}><AdminDashboard /></ProtectedRoute>} />

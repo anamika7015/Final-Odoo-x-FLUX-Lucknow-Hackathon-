@@ -1,10 +1,12 @@
 import {
   ACTIVE_HOLD_STATUSES,
   ACCOUNT_STATUS,
+  BOOKING_STATUS,
   EQUIPMENT_STATUS,
   NOTIFICATION_TYPES,
   PAYMENT_STATUS,
   ROLES,
+  UNIT_AVAILABILITY,
 } from '../constants/index.js';
 import {
   AuditLog,
@@ -30,6 +32,8 @@ import {
 import { logAudit } from '../services/audit.service.js';
 import { deleteFromCloudinary } from '../services/cloudinary.service.js';
 import { createNotification } from '../services/notification.service.js';
+import { enrichOperatorAvailability } from '../services/operator.service.js';
+import { findNextAvailableDate, getMaintenanceInterval } from '../services/booking.service.js';
 import { ApiError, asyncHandler, sendSuccess } from '../utils/api.js';
 
 export const getAdminDashboard = asyncHandler(async (_req, res) => {
@@ -348,7 +352,7 @@ export const listAdminOperators = asyncHandler(async (_req, res) => {
     .populate('ownerId', 'name email')
     .sort({ createdAt: -1 })
     .lean();
-  return sendSuccess(res, { message: 'Operators fetched', data: operators });
+  return sendSuccess(res, { message: 'Operators fetched', data: await enrichOperatorAvailability(operators) });
 });
 
 export const listAdminEquipment = asyncHandler(async (req, res) => {
@@ -359,7 +363,69 @@ export const listAdminEquipment = asyncHandler(async (req, res) => {
     .populate('ownerId', 'name email')
     .sort({ createdAt: -1 })
     .lean();
-  return sendSuccess(res, { message: 'Equipment fetched', data: equipment });
+  const listingIds = equipment.map((item) => item._id);
+  const units = await EquipmentUnit.find({
+    listingId: { $in: listingIds },
+    availabilityStatus: { $ne: UNIT_AVAILABILITY.RETIRED },
+  }).select('_id listingId availabilityStatus').lean();
+  const unitIds = units.map((unit) => unit._id);
+  const now = new Date();
+  const [bookings, maintenanceRecords] = await Promise.all([
+    Booking.find({
+      equipmentUnitId: { $in: unitIds },
+      bookingStatus: { $in: ACTIVE_HOLD_STATUSES },
+      endDate: { $gt: now },
+      $or: [{ bookingStatus: { $ne: BOOKING_STATUS.PENDING_PAYMENT } }, { holdExpiresAt: { $gt: now } }],
+    }).select('equipmentId equipmentUnitId startDate endDate bookingStatus').lean(),
+    MaintenanceRecord.find({
+      equipmentUnitId: { $in: unitIds },
+      status: { $ne: 'CANCELLED' },
+    }).select('equipmentUnitId serviceDate maintenanceStartAt maintenanceEndAt downtimeHours status').lean(),
+  ]);
+  const occupiedNow = new Set(bookings
+    .filter((booking) => booking.startDate <= now && booking.endDate > now)
+    .map((booking) => String(booking.equipmentUnitId)));
+  const unitMap = new Map();
+  for (const unit of units) {
+    const key = String(unit.listingId);
+    if (!unitMap.has(key)) unitMap.set(key, []);
+    unitMap.get(key).push(unit);
+  }
+  const enriched = equipment.map((item) => {
+    const listingUnits = unitMap.get(String(item._id)) || [];
+    const availableUnits = listingUnits.filter((unit) =>
+      ![UNIT_AVAILABILITY.MAINTENANCE, UNIT_AVAILABILITY.BREAKDOWN, UNIT_AVAILABILITY.RETIRED, UNIT_AVAILABILITY.IN_USE].includes(unit.availabilityStatus) &&
+      !occupiedNow.has(String(unit._id))
+    ).length;
+    const nextAvailableAt = findNextAvailableDate({ units: listingUnits, bookings, maintenanceRecords, now });
+    const hasCurrentBooking = bookings.some((booking) =>
+      booking.startDate <= now && booking.endDate > now &&
+      listingUnits.some((unit) => String(unit._id) === String(booking.equipmentUnitId))
+    );
+    const hasCurrentMaintenance = maintenanceRecords.some((record) => {
+      const { start, end } = getMaintenanceInterval(record);
+      return listingUnits.some((unit) => String(unit._id) === String(record.equipmentUnitId)) &&
+        start <= now && (!end || end > now);
+    });
+    return {
+      ...item,
+      availability: {
+        availableUnits,
+        totalUnits: listingUnits.length,
+        nextAvailableAt,
+        status: availableUnits > 0
+          ? 'AVAILABLE'
+          : hasCurrentMaintenance
+            ? 'MAINTENANCE'
+            : hasCurrentBooking
+              ? 'BOOKED'
+              : nextAvailableAt
+                ? 'UPCOMING'
+                : 'UNAVAILABLE',
+      },
+    };
+  });
+  return sendSuccess(res, { message: 'Equipment fetched', data: enriched });
 });
 
 export const approveEquipment = asyncHandler(async (req, res) => {
@@ -384,7 +450,6 @@ export const approveEquipment = asyncHandler(async (req, res) => {
     resourceId: listing._id,
     metadata: { ownerId: listing.ownerId, isFeatured: listing.isFeatured },
   });
-
   await createNotification({
     userId: listing.ownerId,
     title: `Equipment ${decision}: ${listing.name}`,
@@ -400,17 +465,29 @@ export const approveEquipment = asyncHandler(async (req, res) => {
   return sendSuccess(res, { message: `Equipment ${decision.toLowerCase()}`, data: listing });
 });
 
-export const createCategory = asyncHandler(async (req, res) => {
-  const { name, slug, description = '', image = '', icon = 'Tractor', sortOrder = 0 } = req.body;
-  const finalSlug = (slug || name).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
-  const category = await EquipmentCategory.create({ name, slug: finalSlug, description, image, icon, sortOrder });
-  return sendSuccess(res, { statusCode: 201, message: 'Category created', data: category });
-});
+export const updateAdminListing = asyncHandler(async (req, res) => {
+  const listing = await EquipmentListing.findById(req.params.id);
+  if (!listing) throw new ApiError(404, 'Equipment listing not found');
+  const { categoryId, pricing, location, status, ...fields } = req.body;
 
-export const updateCategory = asyncHandler(async (req, res) => {
-  const category = await EquipmentCategory.findByIdAndUpdate(req.params.id, { $set: req.body }, { new: true }).lean();
-  if (!category) throw new ApiError(404, 'Category not found');
-  return sendSuccess(res, { message: 'Category updated', data: category });
+  if (categoryId) {
+    const category = await EquipmentCategory.findOne({ _id: categoryId, isActive: true });
+    if (!category) throw new ApiError(400, 'Select an active equipment category');
+    listing.categoryId = category._id;
+  }
+  Object.assign(listing, fields);
+  if (pricing) listing.pricing = { ...listing.pricing.toObject(), ...pricing };
+  if (location) listing.location = { ...listing.location.toObject(), ...location };
+  if (status) listing.status = status;
+  await listing.save();
+
+  await auditAdminAction(req, {
+    action: 'LISTING_UPDATED',
+    resourceType: 'EquipmentListing',
+    resourceId: listing._id,
+    metadata: { updatedFields: Object.keys(req.body) },
+  });
+  return sendSuccess(res, { message: 'Equipment listing updated', data: listing });
 });
 
 export const listAdminBookings = asyncHandler(async (_req, res) => {

@@ -59,11 +59,13 @@ export function OwnerOperatorsPage() {
                   <h3 className="font-bold text-[#17221A]">{op.userId?.name}</h3>
                   <p className="text-xs text-[#647067]">{op.mobileNumber}</p>
                 </div>
-                <StatusBadge status={op.availabilityStatus} />
+                <StatusBadge status={op.currentStatus || op.availabilityStatus} />
               </div>
               <p className="text-xs text-[#647067]">
                 {op.profileDetails?.experienceYears || 0} yrs exp • {op.profileDetails?.licenseNumber || 'No license added'}
               </p>
+              {op.activeBookingEnd && <p className="text-xs text-[#647067]">Booked until {new Date(op.activeBookingEnd).toLocaleString()}</p>}
+              {!op.activeBookingEnd && op.nextBookingStart && <p className="text-xs text-[#647067]">Upcoming booking {new Date(op.nextBookingStart).toLocaleString()}</p>}
             </div>
           ))}
         </div>

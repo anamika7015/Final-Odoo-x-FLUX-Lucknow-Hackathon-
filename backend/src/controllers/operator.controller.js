@@ -1,6 +1,7 @@
 import { BOOKING_STATUS, UNIT_AVAILABILITY } from '../constants/index.js';
 import { Booking, EquipmentUnit, FuelLog, JobLog, OperatorAssignment, OperatorProfile } from '../models/index.js';
 import { CLOUDINARY_FOLDERS, uploadBufferToCloudinary } from '../services/cloudinary.service.js';
+import { broadcastAvailabilityUpdate, broadcastOperatorStatusUpdate } from '../services/realtime.service.js';
 import { ApiError, asyncHandler, sendSuccess } from '../utils/api.js';
 
 export const getOperatorDashboard = asyncHandler(async (req, res) => {
@@ -73,6 +74,12 @@ export const updateOperatorJobStatus = asyncHandler(async (req, res) => {
   if (status === BOOKING_STATUS.ON_THE_WAY) booking.trackingActive = true;
   if ([BOOKING_STATUS.RETURNED, BOOKING_STATUS.COMPLETED].includes(status)) booking.trackingActive = false;
   await booking.save();
+  broadcastAvailabilityUpdate({ equipmentId: booking.equipmentId, ownerId: booking.ownerId, bookingStatus: booking.bookingStatus });
+  broadcastOperatorStatusUpdate({
+    operatorId: req.user._id,
+    ownerId: booking.ownerId,
+    status: [BOOKING_STATUS.RETURNED, BOOKING_STATUS.COMPLETED].includes(status) ? 'AVAILABLE' : 'BOOKED',
+  });
 
   const mapAssignStatus = {
     [BOOKING_STATUS.ON_THE_WAY]: 'EN_ROUTE',
@@ -150,6 +157,8 @@ export const submitJobCompletion = asyncHandler(async (req, res) => {
   booking.trackingActive = false;
   booking.statusHistory.push({ status: BOOKING_STATUS.RETURN_PENDING, note: 'Operator submitted job completion', changedBy: req.user._id });
   await booking.save();
+  broadcastAvailabilityUpdate({ equipmentId: booking.equipmentId, ownerId: booking.ownerId, bookingStatus: booking.bookingStatus });
+  broadcastOperatorStatusUpdate({ operatorId: req.user._id, ownerId: booking.ownerId, status: 'BOOKED' });
 
   return sendSuccess(res, { message: 'Job completion submitted', data: jobLog });
 });

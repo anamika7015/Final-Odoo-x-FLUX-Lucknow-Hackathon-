@@ -6,12 +6,14 @@ import {
   calculateBillableQuantity,
   calculateBookingPricing,
   calculateDepositSettlement,
+  findNextAvailableDate,
   isBookingOverlap,
 } from '../src/services/booking.service.js';
 import {
   POPULAR_RENTAL_BOOKING_STATUSES,
   rankListingsByBookingCount,
 } from '../src/services/marketplace.service.js';
+import { assertCouponApplies } from '../src/services/coupon.service.js';
 import { decryptText, encryptText, maskAccountNumber } from '../src/utils/crypto.js';
 import { farmerProfileSchema, ownerOnboardingSchema } from '../src/validators/index.js';
 
@@ -36,6 +38,61 @@ describe('Dharti Agri Rental — Core Business Logic & Security', () => {
     const pricing = calculateBookingPricing({ listing, quantity: 10, groupDiscountPercent: 5 });
     expect(pricing.baseAmount).toBe(19000);
     expect(pricing.totalAmount).toBe(19000);
+  });
+
+  test('applies equipment offers before coupon caps and preserves the price breakdown', () => {
+    const listing = {
+      pricing: { amount: 1000, unit: 'HOUR', offerPercent: 25, deliveryCharge: 0, securityDeposit: 0 },
+      deliveryAvailable: false,
+    };
+    const pricing = calculateBookingPricing({
+      listing,
+      quantity: 4,
+      groupDiscountPercent: 5,
+      coupon: { code: 'DHARTI10', discountPercent: 10, maxDiscount: 100 },
+    });
+    expect(pricing.originalBaseAmount).toBe(4000);
+    expect(pricing.offerDiscount).toBe(1000);
+    expect(pricing.groupDiscount).toBe(150);
+    expect(pricing.couponDiscount).toBe(100);
+    expect(pricing.totalDiscount).toBe(1250);
+    expect(pricing.baseAmount).toBe(2750);
+  });
+
+  test('restricts coupons by date, usage limit, owner, equipment, and category', () => {
+    const now = new Date('2026-12-27T08:00:00Z');
+    const listing = { _id: 'equipment-1', ownerId: 'owner-1', categoryId: 'category-1' };
+    const coupon = {
+      status: 'ACTIVE',
+      validFrom: '2026-12-26T00:00:00Z',
+      expiresAt: '2027-01-31T23:59:59Z',
+      ownerId: 'owner-1',
+      equipmentIds: ['equipment-1'],
+      categoryIds: ['category-1'],
+      usageLimit: 5,
+      usageCount: 4,
+    };
+
+    expect(() => assertCouponApplies(coupon, listing, now)).not.toThrow();
+    expect(() => assertCouponApplies({ ...coupon, expiresAt: now }, listing, now)).toThrow('Coupon has expired');
+    expect(() => assertCouponApplies({ ...coupon, usageCount: 5 }, listing, now)).toThrow('Coupon usage limit has been reached');
+    expect(() => assertCouponApplies({ ...coupon, ownerId: 'owner-2' }, listing, now)).toThrow('Coupon is not valid for this equipment');
+    expect(() => assertCouponApplies({ ...coupon, equipmentIds: ['equipment-2'] }, listing, now)).toThrow('Coupon is not valid for this equipment');
+    expect(() => assertCouponApplies({ ...coupon, categoryIds: ['category-2'] }, listing, now)).toThrow('Coupon is not valid for this equipment category');
+  });
+
+  test('calculates next availability after overlapping scheduled reservations', () => {
+    const now = new Date('2026-12-27T08:00:00Z');
+    const unit = { _id: 'unit-1', availabilityStatus: 'AVAILABLE' };
+    const nextAvailableAt = findNextAvailableDate({
+      units: [unit],
+      bookings: [
+        { equipmentUnitId: 'unit-1', startDate: '2026-12-27T07:00:00Z', endDate: '2026-12-27T10:00:00Z' },
+        { equipmentUnitId: 'unit-1', startDate: '2026-12-27T09:30:00Z', endDate: '2026-12-27T11:00:00Z' },
+      ],
+      now,
+    });
+    expect(nextAvailableAt.toISOString()).toBe('2026-12-27T11:00:00.000Z');
   });
 
   test('detects overlapping bookings accurately', () => {

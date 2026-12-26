@@ -5,14 +5,7 @@ import { RefreshToken } from '../models/index.js';
 import { sha256 } from '../utils/crypto.js';
 
 export const REFRESH_COOKIE_NAME = 'dar_refresh_token';
-
-function parseDurationToMs(str) {
-  const match = String(str).match(/^(\d+)([smhd])$/);
-  if (!match) return 7 * 24 * 60 * 60 * 1000;
-  const num = Number(match[1]);
-  const mult = { s: 1000, m: 60000, h: 3600000, d: 86400000 }[match[2]];
-  return num * mult;
-}
+const REFRESH_SESSION_MS = 7 * 24 * 60 * 60 * 1000;
 
 export function signAccessToken(user) {
   return jwt.sign(
@@ -22,10 +15,10 @@ export function signAccessToken(user) {
   );
 }
 
-export async function issueRefreshToken({ userId, authVersion = 0, userAgent = '', ipAddress = '' }) {
+export async function issueRefreshToken({ userId, authVersion = 0, userAgent = '', ipAddress = '', expiresAt }) {
   const rawToken = crypto.randomBytes(48).toString('hex');
   const tokenHash = sha256(rawToken);
-  const expiresAt = new Date(Date.now() + parseDurationToMs(env.jwtRefreshExpiresIn));
+  const sessionExpiresAt = expiresAt ? new Date(expiresAt) : new Date(Date.now() + REFRESH_SESSION_MS);
 
   await RefreshToken.create({
     userId,
@@ -33,10 +26,10 @@ export async function issueRefreshToken({ userId, authVersion = 0, userAgent = '
     tokenHash,
     userAgent,
     ipAddress,
-    expiresAt,
+    expiresAt: sessionExpiresAt,
   });
 
-  return { rawToken, tokenHash, expiresAt };
+  return { rawToken, tokenHash, expiresAt: sessionExpiresAt };
 }
 
 export function setRefreshCookie(res, rawToken, expiresAt) {
@@ -61,20 +54,22 @@ export function clearRefreshCookie(res) {
 export async function rotateRefreshToken({ rawToken, userAgent = '', ipAddress = '' }) {
   if (!rawToken) return null;
   const tokenHash = sha256(rawToken);
-  const stored = await RefreshToken.findOne({ tokenHash });
-  if (!stored || stored.revokedAt || stored.expiresAt < new Date()) {
-    return null;
-  }
+  const now = new Date();
+  const stored = await RefreshToken.findOneAndUpdate(
+    { tokenHash, revokedAt: null, expiresAt: { $gt: now } },
+    { $set: { revokedAt: now } },
+    { new: false }
+  );
+  if (!stored) return null;
 
   const next = await issueRefreshToken({
     userId: stored.userId,
     authVersion: stored.authVersion || 0,
     userAgent,
     ipAddress,
+    expiresAt: stored.expiresAt,
   });
-  stored.revokedAt = new Date();
-  stored.replacedByHash = next.tokenHash;
-  await stored.save();
+  await RefreshToken.updateOne({ _id: stored._id }, { $set: { replacedByHash: next.tokenHash } });
 
   return { userId: stored.userId, authVersion: stored.authVersion || 0, ...next };
 }

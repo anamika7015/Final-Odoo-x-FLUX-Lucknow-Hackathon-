@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { MapPin, Search, SlidersHorizontal, Tractor } from 'lucide-react';
+import { Copy, MapPin, Search, SlidersHorizontal, Tag, Tractor, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { api } from '@/services/api';
 import { EquipmentCard } from '@/components/marketplace/EquipmentCard';
@@ -26,6 +26,7 @@ export function MarketplacePage() {
     lng: initialLat && initialLng ? initialLng : '',
     radiusKm: Number(searchParams.get('radiusKm')) || 50,
   });
+  const [selectedOffer, setSelectedOffer] = useState(null);
 
   useEffect(() => {
     setFilters((prev) => ({
@@ -40,6 +41,10 @@ export function MarketplacePage() {
   const { data: categories = [] } = useQuery({
     queryKey: ['categories'],
     queryFn: async () => (await api.get('/categories')).data.data,
+  });
+  const { data: offers = [] } = useQuery({
+    queryKey: ['coupon-offers'],
+    queryFn: async () => (await api.get('/coupons/offers')).data.data,
   });
 
   const { data, isLoading } = useQuery({
@@ -149,9 +154,6 @@ export function MarketplacePage() {
             className="input-field"
           >
             <option value="">All Categories</option>
-            {['tractor', 'harvester', 'rotavator', 'cultivator', 'sprayer', 'thresher', 'power-tiller', 'tractor-trolley', 'disc-harrow'].map((alias) => (
-              <option key={alias} value={alias}>{alias.replace(/-/g, ' ').replace(/\b\w/g, (letter) => letter.toUpperCase())}</option>
-            ))}
             {categories.map((cat) => (
               <option key={cat._id} value={cat.slug}>
                 {cat.name}
@@ -241,6 +243,24 @@ export function MarketplacePage() {
         </div>
       </div>
 
+      {offers.length > 0 && (
+        <section className="mb-6 rounded-2xl border border-[#CFE5CF] bg-[#F0F8EF] p-4">
+          <div className="mb-3 flex items-center gap-2">
+            <Tag className="h-4 w-4 text-[#287A3D]" />
+            <h2 className="font-bold text-[#17221A]">Available Offers</h2>
+          </div>
+          <div className="flex gap-3 overflow-x-auto pb-1">
+            {offers.map((offer) => (
+              <button key={offer.code} type="button" onClick={() => setSelectedOffer(offer)} className="min-w-[210px] rounded-xl border border-[#CFE5CF] bg-white p-3 text-left hover:border-[#287A3D]">
+                <span className="badge bg-[#EAF5E8] text-[#287A3D]">{offer.discountPercent}% OFF</span>
+                <p className="mt-2 font-mono text-sm font-bold text-[#17221A]">{offer.code}</p>
+                <p className="mt-1 text-[11px] text-[#647067]">Valid until {new Date(offer.expiresAt).toLocaleDateString()}</p>
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
+
       {isLoading ? (
         <LoadingSkeleton rows={4} />
       ) : items.length === 0 ? (
@@ -287,6 +307,29 @@ export function MarketplacePage() {
             </div>
           )}
         </>
+      )}
+      {selectedOffer && (
+        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/50 p-4" role="presentation" onClick={() => setSelectedOffer(null)}>
+          <div className="w-full max-w-md rounded-2xl bg-white p-5 shadow-xl" role="dialog" aria-modal="true" aria-labelledby="coupon-offer-title" onClick={(event) => event.stopPropagation()}>
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h2 id="coupon-offer-title" className="text-lg font-bold text-[#17221A]">{selectedOffer.discountPercent}% off with {selectedOffer.code}</h2>
+                <p className="mt-1 text-xs text-[#647067]">Valid until {new Date(selectedOffer.expiresAt).toLocaleString()}</p>
+              </div>
+              <button type="button" className="rounded-lg p-1 text-[#647067] hover:bg-[#F8FAF6]" aria-label="Close offer details" onClick={() => setSelectedOffer(null)}><X className="h-4 w-4" /></button>
+            </div>
+            {selectedOffer.minBookingAmount > 0 && <p className="mt-3 text-sm text-[#647067]">Minimum eligible rental: ₹{selectedOffer.minBookingAmount}</p>}
+            {selectedOffer.equipmentNames?.length > 0 && <p className="mt-2 text-sm text-[#647067]">Eligible equipment: {selectedOffer.equipmentNames.join(', ')}</p>}
+            <button type="button" className="btn-primary mt-4 w-full" onClick={async () => {
+              try {
+                await navigator.clipboard.writeText(selectedOffer.code);
+                toast.success('Coupon code copied');
+              } catch {
+                toast.error('Could not copy coupon code');
+              }
+            }}><Copy className="h-4 w-4" /> Copy Coupon Code</button>
+          </div>
+        </div>
       )}
     </div>
   );

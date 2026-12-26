@@ -2,6 +2,7 @@ import { z } from 'zod';
 import {
   BOOKING_STATUS,
   BUSINESS_TYPES,
+  EQUIPMENT_STATUS,
   EXPENSE_CATEGORIES,
   PRICING_UNITS,
   PUBLIC_SELECTABLE_ROLES,
@@ -158,6 +159,7 @@ export const equipmentCreateSchema = z.object({
   pricing: z.object({
     amount: z.coerce.number().positive(),
     unit: z.enum(Object.values(PRICING_UNITS)),
+    offerPercent: z.coerce.number().min(0).max(100).default(0),
     securityDeposit: z.coerce.number().min(0).default(0),
     lateFeePerUnit: z.coerce.number().min(0).default(0),
     deliveryCharge: z.coerce.number().min(0).default(0),
@@ -179,6 +181,7 @@ export const equipmentCreateSchema = z.object({
 });
 
 export const equipmentUpdateSchema = z.object({
+  categoryId: z.string().regex(/^[a-f\d]{24}$/i).optional(),
   name: z.string().min(3).max(140).optional(),
   brand: z.string().max(80).optional(),
   model: z.string().max(80).optional(),
@@ -193,10 +196,50 @@ export const equipmentUpdateSchema = z.object({
   dieselIncluded: z.boolean().optional(),
   deliveryAvailable: z.boolean().optional(),
   rentalConditions: z.string().max(1000).optional(),
+  status: z.enum([EQUIPMENT_STATUS.APPROVED, EQUIPMENT_STATUS.PAUSED]).optional(),
 });
+
+export const equipmentCategoryCreateSchema = z.object({
+  name: z.string().trim().min(2).max(80),
+  description: z.string().trim().max(500).optional(),
+  image: z.string().url().max(1000).optional().or(z.literal('')),
+  icon: z.string().trim().max(40).optional(),
+  sortOrder: z.coerce.number().int().min(0).max(10000).optional(),
+});
+
+export const equipmentCategoryUpdateSchema = equipmentCategoryCreateSchema.partial().extend({
+  isActive: z.boolean().optional(),
+});
+
+const mongoIdSchema = z.string().regex(/^[a-f\d]{24}$/i, 'Invalid ID');
+const couponFieldsSchema = z.object({
+  code: z.string().trim().toUpperCase().regex(/^[A-Z0-9_-]{3,30}$/),
+  discountPercent: z.coerce.number().min(1).max(100),
+  validFrom: z.string().datetime({ offset: true }),
+  expiresAt: z.string().datetime({ offset: true }),
+  minBookingAmount: z.coerce.number().min(0).default(0),
+  maxDiscount: z.union([z.coerce.number().positive(), z.null()]).optional(),
+  usageLimit: z.union([z.coerce.number().int().positive(), z.null()]).optional(),
+  equipmentIds: z.array(mongoIdSchema).max(100).default([]),
+  categoryIds: z.array(mongoIdSchema).max(100).default([]),
+  status: z.enum(['ACTIVE', 'INACTIVE']).default('ACTIVE'),
+});
+
+export const couponCreateSchema = couponFieldsSchema.refine((value) => new Date(value.expiresAt) > new Date(value.validFrom), {
+  message: 'Expiry date must be after the start date',
+  path: ['expiresAt'],
+});
+
+export const couponUpdateSchema = couponFieldsSchema.partial()
+  .refine((value) => Object.keys(value).length > 0, 'At least one coupon field is required')
+  .refine(
+    (value) => !value.validFrom || !value.expiresAt || new Date(value.expiresAt) > new Date(value.validFrom),
+    { message: 'Expiry date must be after the start date', path: ['expiresAt'] }
+  );
 
 export const bookingCreateSchema = z.object({
   equipmentId: z.string().min(1),
+  couponCode: z.string().trim().toUpperCase().min(3).max(30).optional(),
   startDate: z.string().refine((v) => !Number.isNaN(Date.parse(v)), 'Invalid start date'),
   endDate: z.string().refine((v) => !Number.isNaN(Date.parse(v)), 'Invalid end date'),
   quantity: z.coerce.number().min(0.5).max(500),
@@ -210,6 +253,16 @@ export const bookingCreateSchema = z.object({
       memberCount: z.coerce.number().int().min(1).max(50).optional(),
     })
     .optional(),
+});
+
+export const couponValidationSchema = z.object({
+  code: z.string().trim().toUpperCase().min(3).max(30),
+  equipmentId: mongoIdSchema,
+  startDate: z.string().datetime({ offset: true }),
+  endDate: z.string().datetime({ offset: true }),
+  quantity: z.coerce.number().min(0.5).max(500),
+  deliveryRequested: z.boolean().optional(),
+  groupBooking: bookingCreateSchema.shape.groupBooking.optional(),
 });
 
 export const bookingStatusUpdateSchema = z.object({
@@ -235,12 +288,17 @@ export const maintenanceSchema = z.object({
   cost: z.coerce.number().min(0).default(0),
   serviceDate: z.string().optional(),
   nextServiceDueDate: z.string().optional(),
+  maintenanceStartAt: z.string().datetime({ offset: true }).optional(),
+  maintenanceEndAt: z.string().datetime({ offset: true }).optional(),
   engineHours: z.coerce.number().min(0).optional(),
   mechanicName: z.string().max(100).optional(),
   mechanicPhone: z.string().max(20).optional(),
   downtimeHours: z.coerce.number().min(0).optional(),
   status: z.enum(['SCHEDULED', 'IN_PROGRESS', 'COMPLETED', 'CANCELLED']).optional(),
-});
+}).refine(
+  (value) => !value.maintenanceStartAt || !value.maintenanceEndAt || new Date(value.maintenanceEndAt) > new Date(value.maintenanceStartAt),
+  { message: 'Maintenance end must be after its start', path: ['maintenanceEndAt'] }
+);
 
 export const fuelLogSchema = z.object({
   bookingId: z.string().optional().nullable(),

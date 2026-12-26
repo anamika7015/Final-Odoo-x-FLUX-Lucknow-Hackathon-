@@ -34,6 +34,7 @@ const equipmentListingSchema = new mongoose.Schema(
     pricing: {
       amount: { type: Number, required: true, min: 1 },
       unit: { type: String, enum: Object.values(PRICING_UNITS), required: true },
+      offerPercent: { type: Number, min: 0, max: 100, default: 0 },
       securityDeposit: { type: Number, min: 0, default: 0 },
       lateFeePerUnit: { type: Number, min: 0, default: 0 },
       deliveryCharge: { type: Number, min: 0, default: 0 },

@@ -11,6 +11,8 @@ export function EquipmentCard({ item }) {
     tractorFallback;
 
   const available = item.availability ? item.availability.isAvailable : true;
+  const offerPercent = Number(item.pricing?.offerPercent || 0);
+  const discountedPrice = Number(item.pricing?.amount || 0) * (1 - offerPercent / 100);
 
   return (
     <div className="card group overflow-hidden flex flex-col hover:shadow-card hover:-translate-y-0.5 transition-all duration-200">
@@ -28,14 +30,16 @@ export function EquipmentCard({ item }) {
           </div>
         )}
         <div className="absolute top-3 left-3 flex gap-1.5 flex-wrap">
+          {offerPercent > 0 && <span className="badge bg-[#C72F2F] text-white shadow-sm">{offerPercent}% OFF</span>}
           {item.categoryId?.name && (
             <span className="badge bg-white/95 text-[#17221A] shadow-sm backdrop-blur-sm">
               {item.categoryId.name}
             </span>
           )}
         </div>
+        {item.availableCoupons?.length > 0 && <span className="absolute bottom-3 left-3 badge bg-white/95 text-[#287A3D] shadow-sm">Coupon Available</span>}
         <div className="absolute top-3 right-3">
-          <StatusBadge status={available ? 'AVAILABLE' : 'RESERVED'} className="bg-white/95 shadow-sm" />
+          <StatusBadge status={item.availability?.status || (available ? 'AVAILABLE' : 'RESERVED')} className="bg-white/95 shadow-sm" />
         </div>
       </Link>
 
@@ -70,6 +74,11 @@ export function EquipmentCard({ item }) {
           ID: {item.equipmentCode || item._id}
           {Number.isFinite(item.distanceKm) && ` • ${item.distanceKm} km away`}
         </p>
+        {!available && item.availability?.nextAvailableAt && (
+          <p className="mt-1 text-[11px] font-medium text-[#A66B3F]">
+            Available from {new Date(item.availability.nextAvailableAt).toLocaleDateString()}
+          </p>
+        )}
 
         <div className="mt-3 flex flex-wrap gap-1.5">
           {item.operatorIncluded && (
@@ -86,7 +95,8 @@ export function EquipmentCard({ item }) {
 
         <div className="mt-auto pt-4 flex items-center justify-between border-t border-[#E3E9E1]/80 mt-4">
           <div>
-            <span className="text-lg font-bold text-[#287A3D]">{formatCurrency(item.pricing?.amount)}</span>
+            <span className="text-lg font-bold text-[#287A3D]">{formatCurrency(discountedPrice)}</span>
+            {offerPercent > 0 && <span className="ml-1 text-xs text-[#647067] line-through">{formatCurrency(item.pricing?.amount)}</span>}
             <span className="text-xs font-medium text-[#647067]">{unitLabel(item.pricing?.unit)}</span>
           </div>
           <Link

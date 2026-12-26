@@ -3,6 +3,7 @@ export { FarmerProfile } from './FarmerProfile.js';
 export { OwnerProfile } from './OwnerProfile.js';
 export { OperatorProfile } from './OperatorProfile.js';
 export { EquipmentCategory } from './EquipmentCategory.js';
+export { Coupon } from './Coupon.js';
 export { EquipmentListing } from './EquipmentListing.js';
 export { EquipmentUnit } from './EquipmentUnit.js';
 export { FarmerField } from './FarmerField.js';

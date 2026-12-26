@@ -6,6 +6,8 @@ const operatorAssignmentSchema = new mongoose.Schema(
     operatorId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true, index: true },
     ownerId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
     equipmentUnitId: { type: mongoose.Schema.Types.ObjectId, ref: 'EquipmentUnit', required: true },
+    startDate: { type: Date },
+    endDate: { type: Date },
     status: {
       type: String,
       enum: ['ASSIGNED', 'EN_ROUTE', 'ARRIVED', 'IN_PROGRESS', 'COMPLETED', 'CANCELLED'],

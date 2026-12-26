@@ -1,5 +1,7 @@
 import bcrypt from 'bcryptjs';
+import { randomUUID } from 'node:crypto';
 import {
+  ACTIVE_HOLD_STATUSES,
   BOOKING_STATUS,
   BOOKING_TRANSITIONS,
   EQUIPMENT_STATUS,
@@ -25,13 +27,16 @@ import {
   User,
 } from '../models/index.js';
 import { logAudit } from '../services/audit.service.js';
-import { calculateDepositSettlement } from '../services/booking.service.js';
+import { calculateDepositSettlement, findNextAvailableDate, getMaintenanceInterval } from '../services/booking.service.js';
 import {
   CLOUDINARY_FOLDERS,
   deleteFromCloudinary,
   uploadBufferToCloudinary,
 } from '../services/cloudinary.service.js';
 import { createNotification } from '../services/notification.service.js';
+import { broadcastAvailabilityUpdate, broadcastOperatorStatusUpdate } from '../services/realtime.service.js';
+import { enrichOperatorAvailability } from '../services/operator.service.js';
+import { releaseCouponReservation } from '../services/coupon.service.js';
 import { ApiError, asyncHandler, sendSuccess } from '../utils/api.js';
 import { encryptText, generateCode, maskAccountNumber } from '../utils/crypto.js';
 
@@ -263,7 +268,13 @@ export const getOwnerDashboard = asyncHandler(async (req, res) => {
 export const createEquipment = asyncHandler(async (req, res) => {
   const ownerId = req.user._id;
 
-  const category = await EquipmentCategory.findOne({ _id: req.body.categoryId, isActive: true }).select('_id').lean();
+  const category = await EquipmentCategory.findOne({
+    _id: req.body.categoryId,
+    isActive: true,
+    ...(req.user.role === ROLES.OWNER
+      ? { $or: [{ ownerId: null }, { ownerId: req.user._id }] }
+      : {}),
+  }).select('_id').lean();
   if (!category) throw new ApiError(400, 'Select an active equipment category');
 
   const { lat, lng, ...locRest } = req.body.location;
@@ -382,10 +393,66 @@ export const listOwnerEquipment = asyncHandler(async (req, res) => {
     if (!unitMap.has(key)) unitMap.set(key, []);
     unitMap.get(key).push(u);
   }
+  const now = new Date();
+  const unitIds = units.map((unit) => unit._id);
+  const [bookings, maintenanceRecords] = await Promise.all([
+    Booking.find({
+      equipmentUnitId: { $in: unitIds },
+      bookingStatus: { $in: ACTIVE_HOLD_STATUSES },
+      endDate: { $gt: now },
+      $or: [{ bookingStatus: { $ne: BOOKING_STATUS.PENDING_PAYMENT } }, { holdExpiresAt: { $gt: now } }],
+    }).select('equipmentId equipmentUnitId startDate endDate bookingStatus').lean(),
+    MaintenanceRecord.find({
+      equipmentUnitId: { $in: unitIds },
+      status: { $ne: 'CANCELLED' },
+    }).select('equipmentUnitId serviceDate maintenanceStartAt maintenanceEndAt downtimeHours status').lean(),
+  ]);
+  const occupiedNow = new Set(bookings
+    .filter((booking) => booking.startDate <= now && booking.endDate > now)
+    .map((booking) => String(booking.equipmentUnitId)));
 
   return sendSuccess(res, {
     message: 'Owner equipment fetched',
-    data: items.map((item) => ({ ...item, units: unitMap.get(String(item._id)) || [] })),
+    data: items.map((item) => {
+      const itemUnits = unitMap.get(String(item._id)) || [];
+      const availableUnits = itemUnits.filter((unit) =>
+        ![UNIT_AVAILABILITY.MAINTENANCE, UNIT_AVAILABILITY.BREAKDOWN, UNIT_AVAILABILITY.RETIRED, UNIT_AVAILABILITY.IN_USE].includes(unit.availabilityStatus) &&
+        !occupiedNow.has(String(unit._id))
+      ).length;
+      const nextAvailableAt = findNextAvailableDate({
+        units: itemUnits,
+        bookings,
+        maintenanceRecords,
+        now,
+      });
+      const hasCurrentBooking = bookings.some((booking) =>
+        booking.startDate <= now && booking.endDate > now &&
+        itemUnits.some((unit) => String(unit._id) === String(booking.equipmentUnitId))
+      );
+      const hasCurrentMaintenance = maintenanceRecords.some((record) => {
+        const { start, end } = getMaintenanceInterval(record);
+        return itemUnits.some((unit) => String(unit._id) === String(record.equipmentUnitId)) &&
+          start <= now && (!end || end > now);
+      });
+      return {
+        ...item,
+        units: itemUnits,
+        availability: {
+          availableUnits,
+          totalUnits: itemUnits.length,
+          nextAvailableAt,
+          status: availableUnits > 0
+            ? 'AVAILABLE'
+            : hasCurrentMaintenance
+              ? 'MAINTENANCE'
+              : hasCurrentBooking
+                ? 'BOOKED'
+                : nextAvailableAt
+                  ? 'UPCOMING'
+                  : 'UNAVAILABLE',
+        },
+      };
+    }),
   });
 });
 
@@ -402,7 +469,24 @@ export const updateEquipment = asyncHandler(async (req, res) => {
   const listing = await EquipmentListing.findOne({ _id: req.params.id, ownerId: req.user._id });
   if (!listing) throw new ApiError(404, 'Equipment listing not found');
 
-  const { location, pricing, ...fields } = req.body;
+  const { location, pricing, status, categoryId, ...fields } = req.body;
+  if (categoryId && String(categoryId) !== String(listing.categoryId)) {
+    const category = await EquipmentCategory.findOne({
+      _id: categoryId,
+      isActive: true,
+      ...(req.user.role === ROLES.OWNER
+        ? { $or: [{ ownerId: null }, { ownerId: req.user._id }] }
+        : {}),
+    }).select('_id').lean();
+    if (!category) throw new ApiError(400, 'Select an active equipment category you are allowed to use');
+    listing.categoryId = category._id;
+  }
+  if (status !== undefined) {
+    if (![EQUIPMENT_STATUS.APPROVED, EQUIPMENT_STATUS.PAUSED].includes(listing.status)) {
+      throw new ApiError(409, 'Only approved equipment can be activated or paused');
+    }
+    listing.status = status;
+  }
   Object.assign(listing, fields);
   if (pricing) listing.pricing = { ...listing.pricing.toObject(), ...pricing };
   if (location) {
@@ -460,30 +544,67 @@ export const updateOwnerBookingStatus = asyncHandler(async (req, res) => {
   if (!booking) throw new ApiError(404, 'Booking not found');
 
   if (operatorId) {
-    const op = await OperatorProfile.findOne({ userId: operatorId, ownerId: req.user._id }).lean();
-    if (!op) throw new ApiError(400, 'Operator does not belong to your business');
-    booking.operatorId = operatorId;
-    await OperatorAssignment.findOneAndUpdate(
-      { bookingId: booking._id },
+    const lockToken = randomUUID();
+    const now = new Date();
+    const operator = await OperatorProfile.findOneAndUpdate(
       {
-        $set: {
-          bookingId: booking._id,
-          operatorId,
-          ownerId: req.user._id,
-          equipmentUnitId: booking.equipmentUnitId,
-          status: 'ASSIGNED',
-        },
+        userId: operatorId,
+        ownerId: req.user._id,
+        availabilityStatus: { $nin: ['OFF_DUTY', 'UNAVAILABLE'] },
+        $or: [
+          { assignmentLockUntil: null },
+          { assignmentLockUntil: { $lte: now } },
+          { assignmentLockUntil: { $exists: false } },
+        ],
       },
-      { upsert: true }
-    );
-    await createNotification({
-      userId: operatorId,
-      title: 'New Job Assigned',
-      message: `You have been assigned to booking ${booking.bookingNumber}.`,
-      type: NOTIFICATION_TYPES.OPERATOR_ASSIGNED,
-      relatedBookingId: booking._id,
-      alsoEmail: true,
-    });
+      { $set: { assignmentLockToken: lockToken, assignmentLockUntil: new Date(now.getTime() + 30_000) } },
+      { new: true }
+    ).select('+assignmentLockToken');
+    if (!operator) throw new ApiError(409, 'Operator is unavailable or is being assigned another booking');
+    try {
+      const conflictingBooking = await Booking.exists({
+        operatorId,
+        _id: { $ne: booking._id },
+        bookingStatus: { $in: ACTIVE_HOLD_STATUSES },
+        startDate: { $lt: booking.endDate },
+        endDate: { $gt: booking.startDate },
+        $or: [
+          { bookingStatus: { $ne: BOOKING_STATUS.PENDING_PAYMENT } },
+          { holdExpiresAt: { $gt: now } },
+        ],
+      });
+      if (conflictingBooking) throw new ApiError(409, 'Operator already has a booking during these dates');
+      booking.operatorId = operatorId;
+      await OperatorAssignment.findOneAndUpdate(
+        { bookingId: booking._id },
+        {
+          $set: {
+            bookingId: booking._id,
+            operatorId,
+            ownerId: req.user._id,
+            equipmentUnitId: booking.equipmentUnitId,
+            startDate: booking.startDate,
+            endDate: booking.endDate,
+            status: 'ASSIGNED',
+          },
+        },
+        { upsert: true }
+      );
+      await createNotification({
+        userId: operatorId,
+        title: 'New Job Assigned',
+        message: `You have been assigned to booking ${booking.bookingNumber}.`,
+        type: NOTIFICATION_TYPES.OPERATOR_ASSIGNED,
+        relatedBookingId: booking._id,
+        alsoEmail: true,
+      });
+      broadcastOperatorStatusUpdate({ operatorId, ownerId: req.user._id, status: 'BOOKED' });
+    } finally {
+      await OperatorProfile.updateOne(
+        { _id: operator._id, assignmentLockToken: lockToken },
+        { $unset: { assignmentLockToken: 1, assignmentLockUntil: 1 } }
+      );
+    }
   }
 
   if (status && status !== booking.bookingStatus) {
@@ -499,6 +620,8 @@ export const updateOwnerBookingStatus = asyncHandler(async (req, res) => {
         { _id: booking.equipmentUnitId },
         { $set: { availabilityStatus: UNIT_AVAILABILITY.AVAILABLE, activeBookingId: null } }
       );
+      broadcastAvailabilityUpdate({ equipmentId: booking.equipmentId, ownerId: booking.ownerId, bookingStatus: booking.bookingStatus });
+      if (booking.operatorId) broadcastOperatorStatusUpdate({ operatorId: booking.operatorId, ownerId: booking.ownerId, status: 'AVAILABLE' });
       booking.trackingActive = false;
     } else if ([BOOKING_STATUS.ON_THE_WAY, BOOKING_STATUS.IN_PROGRESS].includes(status)) {
       await EquipmentUnit.updateOne(
@@ -509,6 +632,21 @@ export const updateOwnerBookingStatus = asyncHandler(async (req, res) => {
   }
 
   await booking.save();
+  if (booking.bookingStatus === BOOKING_STATUS.CANCELLED && booking.paymentStatus !== PAYMENT_STATUS.PAID) {
+    await releaseCouponReservation(booking);
+  }
+  broadcastAvailabilityUpdate({
+    equipmentId: booking.equipmentId,
+    ownerId: booking.ownerId,
+    bookingStatus: booking.bookingStatus,
+  });
+  if (booking.operatorId) {
+    broadcastOperatorStatusUpdate({
+      operatorId: booking.operatorId,
+      ownerId: booking.ownerId,
+      status: [BOOKING_STATUS.COMPLETED, BOOKING_STATUS.CANCELLED].includes(booking.bookingStatus) ? 'AVAILABLE' : 'BOOKED',
+    });
+  }
 
   await createNotification({
     userId: booking.farmerId,
@@ -614,7 +752,7 @@ export const listOperators = asyncHandler(async (req, res) => {
     .populate('userId', 'name email phone avatar accountStatus')
     .sort({ createdAt: -1 })
     .lean();
-  return sendSuccess(res, { message: 'Operators fetched', data: operators });
+  return sendSuccess(res, { message: 'Operators fetched', data: await enrichOperatorAvailability(operators) });
 });
 
 export const createOperator = asyncHandler(async (req, res) => {
@@ -666,10 +804,22 @@ export const createMaintenance = asyncHandler(async (req, res) => {
   const unit = await EquipmentUnit.findOne({ _id: req.body.equipmentUnitId, ownerId: req.user._id });
   if (!unit) throw new ApiError(404, 'Equipment unit not found');
 
-  const record = await MaintenanceRecord.create({ ...req.body, ownerId: req.user._id });
+  const maintenanceStartAt = new Date(req.body.maintenanceStartAt || req.body.serviceDate || Date.now());
+  const maintenanceEndAt = req.body.maintenanceEndAt
+    ? new Date(req.body.maintenanceEndAt)
+    : new Date(maintenanceStartAt.getTime() + Math.max(1, Number(req.body.downtimeHours || 24)) * 60 * 60 * 1000);
+  const record = await MaintenanceRecord.create({
+    ...req.body,
+    maintenanceStartAt,
+    maintenanceEndAt,
+    ownerId: req.user._id,
+  });
+  broadcastAvailabilityUpdate({ equipmentId: unit.listingId, ownerId: req.user._id });
 
   if (req.body.maintenanceType === 'BREAKDOWN') {
-    unit.availabilityStatus = UNIT_AVAILABILITY.BREAKDOWN;
+    unit.availabilityStatus = record.status === 'COMPLETED'
+      ? UNIT_AVAILABILITY.AVAILABLE
+      : UNIT_AVAILABILITY.BREAKDOWN;
     await unit.save();
 
     const affected = await Booking.find({

@@ -11,6 +11,8 @@ const operatorProfileSchema = new mongoose.Schema(
       default: 'AVAILABLE',
       index: true,
     },
+    assignmentLockToken: { type: String, default: null, select: false },
+    assignmentLockUntil: { type: Date, default: null, select: false },
     profileDetails: {
       licenseNumber: { type: String, trim: true },
       experienceYears: { type: Number, min: 0, default: 0 },

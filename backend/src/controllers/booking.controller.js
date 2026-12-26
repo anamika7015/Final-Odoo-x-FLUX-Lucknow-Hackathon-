@@ -10,6 +10,7 @@ import {
 } from '../constants/index.js';
 import {
   Booking,
+  Coupon,
   DepositTransaction,
   EquipmentListing,
   EquipmentUnit,
@@ -23,12 +24,14 @@ import {
   findAvailableUnit,
   releaseUnitReservationLock,
 } from '../services/booking.service.js';
+import { previewCoupon, releaseCouponReservation, reserveCoupon } from '../services/coupon.service.js';
+import { broadcastAvailabilityUpdate } from '../services/realtime.service.js';
 import { createNotification } from '../services/notification.service.js';
 import { ApiError, asyncHandler, sendSuccess } from '../utils/api.js';
 import { generateCode } from '../utils/crypto.js';
 
 export const createBooking = asyncHandler(async (req, res) => {
-  const { equipmentId, startDate, endDate, quantity, fieldId, deliveryRequested = false, notes = '', groupBooking } = req.body;
+  const { equipmentId, couponCode, startDate, endDate, quantity, fieldId, deliveryRequested = false, notes = '', groupBooking } = req.body;
   const start = new Date(startDate);
   const end = new Date(endDate);
 
@@ -87,6 +90,26 @@ export const createBooking = asyncHandler(async (req, res) => {
     deliveryRequested,
     groupDiscountPercent,
   });
+  let coupon = null;
+  let couponReserved = null;
+  let finalPricingSnapshot = pricingSnapshot;
+  if (couponCode) {
+    try {
+      const preview = await previewCoupon({
+        code: couponCode,
+        listing,
+        quantity: billableQuantity,
+        deliveryRequested,
+        groupDiscountPercent,
+      });
+      coupon = preview.coupon;
+      finalPricingSnapshot = preview.pricing;
+      couponReserved = await reserveCoupon(coupon);
+    } catch (error) {
+      await releaseUnitReservationLock(availableUnit._id, availableUnit.reservationLockToken);
+      throw error;
+    }
+  }
 
   const holdExpiresAt = new Date(Date.now() + env.bookingHoldMinutes * 60 * 1000);
   let booking;
@@ -97,6 +120,8 @@ export const createBooking = asyncHandler(async (req, res) => {
       ownerId: listing.ownerId,
       equipmentId: listing._id,
       equipmentUnitId: availableUnit._id,
+      couponId: couponReserved?._id || null,
+      couponUsageStatus: couponReserved ? 'RESERVED' : 'NONE',
       fieldId: fieldId || null,
       startDate: start,
       endDate: end,
@@ -105,7 +130,7 @@ export const createBooking = asyncHandler(async (req, res) => {
       rentalUnit: listing.pricing.unit,
       quantity: billableQuantity,
       deliveryRequested,
-      pricingSnapshot,
+      pricingSnapshot: finalPricingSnapshot,
       bookingStatus: BOOKING_STATUS.PENDING_PAYMENT,
       paymentStatus: PAYMENT_STATUS.PENDING,
       queuePosition: queueCount + 1,
@@ -126,18 +151,26 @@ export const createBooking = asyncHandler(async (req, res) => {
         },
       ],
     }]);
+  } catch (error) {
+    if (couponReserved) {
+      await Coupon.updateOne(
+        { _id: couponReserved._id, usageCount: { $gt: 0 } },
+        { $inc: { usageCount: -1 } }
+      );
+    }
+    throw error;
   } finally {
     await releaseUnitReservationLock(availableUnit._id, availableUnit.reservationLockToken);
   }
 
   // Create deposit record if deposit applies
-  if (pricingSnapshot.securityDeposit > 0) {
+  if (finalPricingSnapshot.securityDeposit > 0) {
     await DepositTransaction.create({
       bookingId: booking._id,
       farmerId: req.user._id,
       ownerId: listing.ownerId,
-      depositAmount: pricingSnapshot.securityDeposit,
-      refundableAmount: pricingSnapshot.securityDeposit,
+      depositAmount: finalPricingSnapshot.securityDeposit,
+      refundableAmount: finalPricingSnapshot.securityDeposit,
       status: 'HELD',
     });
   }
@@ -162,6 +195,7 @@ export const createBooking = asyncHandler(async (req, res) => {
       idempotencyKey: `booking-created-owner-${booking._id}`,
     }),
   ]);
+  broadcastAvailabilityUpdate({ equipmentId: listing._id, ownerId: listing.ownerId, bookingStatus: booking.bookingStatus });
 
   return sendSuccess(res, {
     statusCode: 201,
@@ -240,6 +274,10 @@ export const cancelBooking = asyncHandler(async (req, res) => {
     booking.paymentStatus = PAYMENT_STATUS.REFUND_PENDING;
   }
   await booking.save();
+  broadcastAvailabilityUpdate({ equipmentId: booking.equipmentId, ownerId: booking.ownerId, bookingStatus: booking.bookingStatus });
+  if (booking.paymentStatus !== PAYMENT_STATUS.REFUND_PENDING) {
+    await releaseCouponReservation(booking);
+  }
 
   await EquipmentUnit.updateOne(
     { _id: booking.equipmentUnitId, activeBookingId: booking._id },

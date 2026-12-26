@@ -65,6 +65,9 @@ export function EquipmentDetailPage() {
   const [deliveryRequested, setDeliveryRequested] = useState(false);
   const [fieldId, setFieldId] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [couponCode, setCouponCode] = useState('');
+  const [couponQuote, setCouponQuote] = useState(null);
+  const [couponMessage, setCouponMessage] = useState('');
 
   const { data, isLoading } = useQuery({
     queryKey: ['equipment-detail', id],
@@ -75,6 +78,11 @@ export function EquipmentDetailPage() {
     queryKey: ['farmer-fields'],
     queryFn: async () => (await api.get('/farmers/fields')).data.data,
     enabled: user?.role === 'FARMER',
+  });
+  const { data: availableCoupons = [] } = useQuery({
+    queryKey: ['equipment-coupons', id],
+    queryFn: async () => (await api.get(`/coupons/available/${id}`)).data.data,
+    enabled: Boolean(id),
   });
   const validDateRange = Boolean(
     startDate && endDate && new Date(endDate).getTime() > new Date(startDate).getTime()
@@ -126,10 +134,33 @@ export function EquipmentDetailPage() {
     : eq.pricing.unit === 'DAY'
       ? Math.ceil(durationHours / 24)
       : Math.ceil(durationHours);
-  const baseAmount = Number(eq.pricing.amount) * billableQuantity;
+  const offerPercent = Number(eq.pricing.offerPercent || 0);
+  const originalBaseAmount = Number(eq.pricing.amount) * billableQuantity;
+  const offerDiscount = Math.round(originalBaseAmount * offerPercent / 100);
+  const baseAmount = Math.max(0, originalBaseAmount - offerDiscount);
   const deliveryCharge = deliveryRequested && eq.deliveryAvailable ? Number(eq.pricing.deliveryCharge || 0) : 0;
   const securityDeposit = Number(eq.pricing.securityDeposit || 0);
-  const estimatedTotal = baseAmount + deliveryCharge + securityDeposit;
+  const estimatedTotal = couponQuote?.totalAmount ?? baseAmount + deliveryCharge + securityDeposit;
+
+  const applyCoupon = async () => {
+    if (!couponCode.trim()) return setCouponMessage('Enter a coupon code');
+    try {
+      const { data: result } = await api.post('/coupons/validate', {
+        code: couponCode.trim().toUpperCase(),
+        equipmentId: eq._id,
+        startDate: new Date(startDate).toISOString(),
+        endDate: new Date(endDate).toISOString(),
+        quantity: billableQuantity,
+        deliveryRequested,
+      });
+      setCouponQuote(result.data);
+      setCouponCode(result.data.code);
+      setCouponMessage(`Coupon applied: save ${formatCurrency(result.data.couponDiscount)}`);
+    } catch (error) {
+      setCouponQuote(null);
+      setCouponMessage(error.response?.data?.message || 'Coupon could not be applied');
+    }
+  };
 
   const handleBookNow = async (e) => {
     e.preventDefault();
@@ -148,6 +179,7 @@ export function EquipmentDetailPage() {
       setSubmitting(true);
       const bookingRes = await api.post('/bookings', {
         equipmentId: eq._id,
+        ...(couponQuote ? { couponCode: couponQuote.code } : {}),
         startDate: new Date(startDate).toISOString(),
         endDate: new Date(endDate).toISOString(),
         quantity: billableQuantity,
@@ -235,12 +267,14 @@ export function EquipmentDetailPage() {
                 </p>
               </div>
               <div className="text-right">
-                <p className="text-2xl font-bold text-[#287A3D]">{formatCurrency(eq.pricing.amount)}</p>
+                <p className="text-2xl font-bold text-[#287A3D]">{formatCurrency(eq.pricing.amount * (1 - offerPercent / 100))}</p>
+                {offerPercent > 0 && <p className="text-xs text-[#647067]"><span className="line-through">{formatCurrency(eq.pricing.amount)}</span> • {offerPercent}% OFF</p>}
                 <p className="text-xs text-[#647067]">{unitLabel(eq.pricing.unit)}</p>
               </div>
             </div>
 
             <div className="flex flex-wrap gap-2">
+              {offerPercent > 0 && <span className="badge bg-[#EAF5E8] text-[#287A3D]">{offerPercent}% OFF • Save {formatCurrency(offerDiscount)} for this period</span>}
               {eq.operatorIncluded && (
                 <span className="badge bg-[#EAF5E8] text-[#287A3D] py-1 px-3">
                   <UserCheck className="h-3.5 w-3.5" /> Operator Included
@@ -330,7 +364,53 @@ export function EquipmentDetailPage() {
                 : 'No units available for these dates'}
             </p>
             )}
+            {dateAvailability?.nextAvailableAt && unitSummary?.availableUnits === 0 && (
+              <p className="mt-1 text-xs text-[#A66B3F]">Next availability: {new Date(dateAvailability.nextAvailableAt).toLocaleString()}</p>
+            )}
             {availabilityError && <p className="mt-1 text-xs text-red-600">Could not check the selected dates. Booking will be rechecked when submitted.</p>}
+            {dateAvailability?.availabilityCalendar?.length > 0 && (
+              <div className="mt-3 rounded-lg border border-[#E3E9E1] p-3">
+                <p className="mb-2 text-xs font-bold text-[#17221A]">Availability calendar · next 60 days</p>
+                <div className="grid max-h-36 grid-cols-5 gap-1 overflow-y-auto sm:grid-cols-7">
+                  {dateAvailability.availabilityCalendar.map((day) => {
+                    const selected = startDate.slice(0, 10) === day.date;
+                    return (
+                      <button
+                        key={day.date}
+                        type="button"
+                        disabled={day.availableUnits === 0}
+                        onClick={() => {
+                          setStartDate(`${day.date}T08:00`);
+                          setEndDate(`${day.date}T12:00`);
+                        }}
+                        className={`rounded-md px-1 py-1.5 text-center text-[10px] ${selected ? 'bg-[#287A3D] text-white' : day.availableUnits ? 'bg-[#EAF5E8] text-[#287A3D]' : 'cursor-not-allowed bg-red-50 text-red-400'}`}
+                        title={`${day.availableUnits} unit(s) available`}
+                      >
+                        <span className="block">{new Date(`${day.date}T00:00:00Z`).toLocaleDateString(undefined, { month: 'short', day: 'numeric', timeZone: 'UTC' })}</span>
+                        <span>{day.availableUnits ? `${day.availableUnits} free` : 'Booked'}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+            {(dateAvailability?.bookedSlots?.length > 0 || dateAvailability?.maintenanceSlots?.length > 0) && (
+              <details className="mt-2 text-xs text-[#647067]">
+                <summary className="cursor-pointer font-semibold">View booked and maintenance dates</summary>
+                <ul className="mt-1 space-y-1">
+                  {dateAvailability.bookedSlots.map((slot, index) => (
+                    <li key={`${slot.equipmentUnitId}-${index}`}>
+                      Booked: {new Date(slot.startDate).toLocaleString()} – {new Date(slot.endDate).toLocaleString()}
+                    </li>
+                  ))}
+                  {dateAvailability.maintenanceSlots.map((slot, index) => (
+                    <li key={`maintenance-${slot.equipmentUnitId}-${index}`}>
+                      Maintenance: {new Date(slot.startDate).toLocaleString()} – {slot.endDate ? new Date(slot.endDate).toLocaleString() : 'unavailable'}
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            )}
 
             <form onSubmit={handleBookNow} className="mt-5 space-y-4">
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -404,12 +484,36 @@ export function EquipmentDetailPage() {
                 </label>
               )}
 
+              {availableCoupons.length > 0 && (
+                <div className="rounded-lg border border-[#E3E9E1] bg-[#F8FAF6] p-3">
+                  <p className="mb-2 text-xs font-bold text-[#17221A]">Available coupons</p>
+                  <div className="flex flex-wrap gap-2">
+                    {availableCoupons.map((coupon) => (
+                      <button key={coupon._id} type="button" onClick={() => { setCouponCode(coupon.code); setCouponQuote(null); setCouponMessage(''); }} className="badge border border-[#CFE5CF] bg-white text-[#287A3D]">
+                        {coupon.code} • {coupon.discountPercent}% OFF
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+              <div className="flex gap-2">
+                <input aria-label="Coupon code" className="input-field uppercase" placeholder="Coupon code" value={couponCode} onChange={(event) => { setCouponCode(event.target.value.toUpperCase()); setCouponQuote(null); setCouponMessage(''); }} />
+                <button type="button" className="btn-secondary shrink-0" onClick={applyCoupon}>Apply</button>
+              </div>
+              {couponMessage && <p role="status" className={`text-xs ${couponQuote ? 'text-[#287A3D]' : 'text-red-600'}`}>{couponMessage}</p>}
+
               <div className="rounded-xl bg-[#F8FAF6] border border-[#E3E9E1] p-4 space-y-2 text-sm">
                 <div className="flex justify-between text-[#647067]">
                   <span>
                     {formatCurrency(eq.pricing.amount)} × {billableQuantity} {eq.pricing.unit.toLowerCase()}
                   </span>
-                  <span className="font-medium text-[#17221A]">{formatCurrency(baseAmount)}</span>
+                  <span className="font-medium text-[#17221A]">{formatCurrency(originalBaseAmount)}</span>
+                </div>
+                {offerDiscount > 0 && <div className="flex justify-between text-[#287A3D]"><span>Equipment offer ({offerPercent}%)</span><span>−{formatCurrency(offerDiscount)}</span></div>}
+                {couponQuote?.couponDiscount > 0 && <div className="flex justify-between text-[#287A3D]"><span>Coupon ({couponQuote.code})</span><span>−{formatCurrency(couponQuote.couponDiscount)}</span></div>}
+                <div className="flex justify-between text-[#647067]">
+                  <span>Rental after discounts</span>
+                  <span className="font-medium text-[#17221A]">{formatCurrency(couponQuote?.baseAmount ?? baseAmount)}</span>
                 </div>
                 {deliveryCharge > 0 && (
                   <div className="flex justify-between text-[#647067]">

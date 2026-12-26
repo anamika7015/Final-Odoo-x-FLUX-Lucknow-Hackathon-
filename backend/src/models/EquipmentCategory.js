@@ -2,6 +2,7 @@ import mongoose from 'mongoose';
 
 const equipmentCategorySchema = new mongoose.Schema(
   {
+    ownerId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null, index: true },
     name: { type: String, required: true, trim: true },
     slug: { type: String, required: true, trim: true, lowercase: true },
     description: { type: String, trim: true, default: '' },

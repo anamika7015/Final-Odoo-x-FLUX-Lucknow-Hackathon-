@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { useEffect, useState } from 'react';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { PlusCircle, Tractor, Trash2, Upload } from 'lucide-react';
 import { toast } from 'sonner';
@@ -59,16 +59,28 @@ export function OwnerEquipmentPage() {
               <div className="min-w-0 flex-1 space-y-1">
                 <div className="flex items-start justify-between gap-2">
                   <h3 className="font-bold text-[#17221A] truncate">{item.name}</h3>
-                  <StatusBadge status={item.status} />
+                  <div className="flex flex-col items-end gap-1">
+                    <StatusBadge status={item.status} />
+                    <StatusBadge status={item.availability?.status || 'UNAVAILABLE'} />
+                  </div>
                 </div>
                 <p className="text-sm font-semibold text-[#287A3D]">
-                  {formatCurrency(item.pricing?.amount)}{unitLabel(item.pricing?.unit)}
+                  {formatCurrency(Number(item.pricing?.amount || 0) * (1 - Number(item.pricing?.offerPercent || 0) / 100))}{unitLabel(item.pricing?.unit)}
                 </p>
+                {Number(item.pricing?.offerPercent) > 0 && (
+                  <p className="text-xs text-[#647067]">
+                    <span className="line-through">{formatCurrency(item.pricing.amount)}</span>
+                    {' '}{item.pricing.offerPercent}% offer • save {formatCurrency(Number(item.pricing.amount) * Number(item.pricing.offerPercent) / 100)}
+                  </p>
+                )}
                 <p className="text-[11px] font-mono text-[#647067]">ID: {item.equipmentCode || item._id}</p>
                 <p className="text-xs text-[#647067]">
                   {item.units?.length || 0} physical units • {item.images?.length || 0}/4 images
                 </p>
                 <div className="flex justify-end pt-1">
+                  <Link to={`/owner/equipment/${item._id}/edit`} className="mr-auto text-xs font-semibold text-[#287A3D] hover:underline">
+                    Edit Equipment
+                  </Link>
                   <button
                     onClick={() => deleteMutation.mutate(item._id)}
                     className="text-xs text-[#DC2626] inline-flex items-center gap-1 hover:underline"
@@ -87,9 +99,17 @@ export function OwnerEquipmentPage() {
 
 export function OwnerAddEquipmentPage() {
   const navigate = useNavigate();
+  const { id } = useParams();
+  const editing = Boolean(id);
+  const queryClient = useQueryClient();
   const { data: categories = [], isLoading: categoriesLoading, isError: categoriesFailed, refetch: refetchCategories } = useQuery({
-    queryKey: ['categories'],
-    queryFn: async () => (await api.get('/categories')).data.data,
+    queryKey: ['owner-categories'],
+    queryFn: async () => (await api.get('/owners/categories')).data.data,
+  });
+  const { data: existingResult, isLoading: equipmentLoading } = useQuery({
+    queryKey: ['owner-equipment-detail', id],
+    queryFn: async () => (await api.get(`/owners/equipment/${id}`)).data.data,
+    enabled: editing,
   });
 
   const [files, setFiles] = useState([]);
@@ -99,9 +119,11 @@ export function OwnerAddEquipmentPage() {
     brand: '',
     model: '',
     horsepowerOrCapacity: '',
+    specifications: '{}',
     description: '',
     amount: 1000,
     unit: 'HOUR',
+    offerPercent: 0,
     securityDeposit: 0,
     lateFeePerUnit: 0,
     deliveryCharge: 0,
@@ -112,8 +134,48 @@ export function OwnerAddEquipmentPage() {
     dieselIncluded: false,
     deliveryAvailable: true,
     initialUnits: 1,
+    status: 'APPROVED',
   });
   const [submitting, setSubmitting] = useState(false);
+  const existing = existingResult?.listing;
+
+  useEffect(() => {
+    if (!existing) return;
+    setForm((current) => ({
+      ...current,
+      name: existing.name || '',
+      categoryId: existing.categoryId?._id || existing.categoryId || '',
+      brand: existing.brand || '',
+      model: existing.model || '',
+      horsepowerOrCapacity: existing.horsepowerOrCapacity || '',
+      specifications: JSON.stringify(existing.specifications || {}, null, 2),
+      description: existing.description || '',
+      amount: existing.pricing?.amount ?? 0,
+      unit: existing.pricing?.unit || 'HOUR',
+      offerPercent: existing.pricing?.offerPercent || 0,
+      securityDeposit: existing.pricing?.securityDeposit || 0,
+      lateFeePerUnit: existing.pricing?.lateFeePerUnit || 0,
+      deliveryCharge: existing.pricing?.deliveryCharge || 0,
+      village: existing.location?.village || '',
+      district: existing.location?.district || '',
+      state: existing.location?.state || '',
+      operatorIncluded: Boolean(existing.operatorIncluded),
+      dieselIncluded: Boolean(existing.dieselIncluded),
+      deliveryAvailable: Boolean(existing.deliveryAvailable),
+      rentalConditions: existing.rentalConditions || '',
+      manufacturingYear: existing.manufacturingYear || '',
+      status: existing.status === 'PAUSED' ? 'PAUSED' : 'APPROVED',
+    }));
+  }, [existing]);
+
+  const deleteImageMutation = useMutation({
+    mutationFn: (imageId) => api.delete(`/owners/equipment/${id}/images/${imageId}`),
+    onSuccess: () => {
+      toast.success('Equipment photo removed');
+      queryClient.invalidateQueries({ queryKey: ['owner-equipment-detail', id] });
+    },
+    onError: (error) => toast.error(error.response?.data?.message || 'Could not remove photo'),
+  });
 
   const handleFileChange = (e) => {
     const picked = Array.from(e.target.files || []);
@@ -134,16 +196,30 @@ export function OwnerAddEquipmentPage() {
     e.preventDefault();
     try {
       setSubmitting(true);
-      const res = await api.post('/owners/equipment', {
+      let specifications;
+      try {
+        specifications = JSON.parse(form.specifications || '{}');
+      } catch {
+        toast.error('Specifications must be valid JSON');
+        return;
+      }
+      if (!specifications || Array.isArray(specifications) || typeof specifications !== 'object' ||
+        Object.values(specifications).some((value) => typeof value !== 'string')) {
+        toast.error('Specifications must be an object with text values');
+        return;
+      }
+      const payload = {
         categoryId: form.categoryId,
         name: form.name,
         brand: form.brand,
         model: form.model,
         horsepowerOrCapacity: form.horsepowerOrCapacity,
+        specifications,
         description: form.description,
         pricing: {
           amount: Number(form.amount),
           unit: form.unit,
+          offerPercent: Number(form.offerPercent),
           securityDeposit: Number(form.securityDeposit),
           lateFeePerUnit: Number(form.lateFeePerUnit),
           deliveryCharge: Number(form.deliveryCharge),
@@ -152,10 +228,16 @@ export function OwnerAddEquipmentPage() {
         operatorIncluded: form.operatorIncluded,
         dieselIncluded: form.dieselIncluded,
         deliveryAvailable: form.deliveryAvailable,
-        initialUnits: Number(form.initialUnits),
-      });
-
-      const listingId = res.data.data.listing._id;
+        ...(editing ? {
+          manufacturingYear: form.manufacturingYear ? Number(form.manufacturingYear) : undefined,
+          rentalConditions: form.rentalConditions,
+          status: form.status,
+        } : { initialUnits: Number(form.initialUnits) }),
+      };
+      const res = editing
+        ? await api.patch(`/owners/equipment/${id}`, payload)
+        : await api.post('/owners/equipment', payload);
+      const listingId = editing ? id : res.data.data.listing._id;
       if (files.length > 0) {
         const fd = new FormData();
         files.forEach((f) => fd.append('images', f));
@@ -166,7 +248,7 @@ export function OwnerAddEquipmentPage() {
         }
       }
 
-      toast.success('Equipment listing created');
+      toast.success(editing ? 'Equipment listing updated' : 'Equipment listing created');
       navigate('/owner/equipment');
     } catch (err) {
       toast.error(err.response?.data?.message || 'Failed to create equipment');
@@ -177,7 +259,8 @@ export function OwnerAddEquipmentPage() {
 
   return (
     <div className="max-w-3xl">
-      <PageHeader title="Add New Equipment" description="Create a listing with pricing, physical unit count, and up to 4 photos." />
+      <PageHeader title={editing ? 'Edit Equipment' : 'Add New Equipment'} description={editing ? 'Update listing details, offer pricing, availability, and photos.' : 'Create a listing with pricing, physical unit count, and up to 4 photos.'} />
+      {editing && equipmentLoading ? <LoadingSkeleton rows={5} /> : (
       <form onSubmit={handleSubmit} className="card p-6 space-y-4">
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <div className="sm:col-span-2">
@@ -205,7 +288,9 @@ export function OwnerAddEquipmentPage() {
           </div>
           <div>
             <label className="text-xs font-semibold text-[#17221A]">Physical Units Owned</label>
-            <input type="number" min="1" max="25" value={form.initialUnits} onChange={(e) => setForm({ ...form, initialUnits: e.target.value })} className="input-field mt-1" />
+            {editing
+              ? <p className="input-field mt-1">{existingResult?.units?.length || 0} units</p>
+              : <input type="number" min="1" max="25" value={form.initialUnits} onChange={(e) => setForm({ ...form, initialUnits: e.target.value })} className="input-field mt-1" />}
           </div>
           <div>
             <label className="text-xs font-semibold text-[#17221A]">Rental Price (₹)</label>
@@ -219,6 +304,16 @@ export function OwnerAddEquipmentPage() {
               <option value="DAY">Per Day</option>
             </select>
           </div>
+          <div>
+            <label className="text-xs font-semibold text-[#17221A]">Offer Discount (%)</label>
+            <input type="number" min="0" max="100" value={form.offerPercent} onChange={(e) => setForm({ ...form, offerPercent: e.target.value })} className="input-field mt-1" />
+          </div>
+          {editing && <div>
+            <label className="text-xs font-semibold text-[#17221A]">Listing Status</label>
+            <select value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value })} className="input-field mt-1">
+              <option value="APPROVED">Active</option><option value="PAUSED">Inactive</option>
+            </select>
+          </div>}
           <div>
             <label className="text-xs font-semibold text-[#17221A]">Security Deposit (₹)</label>
             <input type="number" min="0" value={form.securityDeposit} onChange={(e) => setForm({ ...form, securityDeposit: e.target.value })} className="input-field mt-1" />
@@ -235,9 +330,21 @@ export function OwnerAddEquipmentPage() {
             <label className="text-xs font-semibold text-[#17221A]">State</label>
             <input required value={form.state} onChange={(e) => setForm({ ...form, state: e.target.value })} className="input-field mt-1" />
           </div>
+          <div>
+            <label className="text-xs font-semibold text-[#17221A]">Manufacturing Year</label>
+            <input type="number" min="1980" max="2030" value={form.manufacturingYear || ''} onChange={(e) => setForm({ ...form, manufacturingYear: e.target.value })} className="input-field mt-1" />
+          </div>
           <div className="sm:col-span-2">
             <label className="text-xs font-semibold text-[#17221A]">Description</label>
             <textarea rows="3" value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} className="input-field mt-1" />
+          </div>
+          <div className="sm:col-span-2">
+            <label className="text-xs font-semibold text-[#17221A]">Specifications (JSON, text values)</label>
+            <textarea rows="3" value={form.specifications} onChange={(e) => setForm({ ...form, specifications: e.target.value })} className="input-field mt-1 font-mono text-xs" />
+          </div>
+          <div className="sm:col-span-2">
+            <label className="text-xs font-semibold text-[#17221A]">Rental Conditions</label>
+            <textarea rows="2" value={form.rentalConditions || ''} onChange={(e) => setForm({ ...form, rentalConditions: e.target.value })} className="input-field mt-1" />
           </div>
         </div>
 
@@ -248,6 +355,16 @@ export function OwnerAddEquipmentPage() {
         </div>
 
         <div className="rounded-xl border-2 border-dashed border-[#E3E9E1] bg-[#F8FAF6] p-4">
+          {editing && existing?.images?.length > 0 && (
+            <div className="mb-3 flex flex-wrap gap-2">
+              {existing.images.map((image) => (
+                <div key={image._id} className="relative">
+                  <img src={image.secureUrl} alt="Current equipment" className="h-16 w-20 rounded object-cover" />
+                  <button type="button" className="absolute -right-1 -top-1 rounded-full bg-white px-1 text-xs text-red-600 shadow" aria-label="Remove equipment photo" onClick={() => deleteImageMutation.mutate(image._id)}>×</button>
+                </div>
+              ))}
+            </div>
+          )}
           <label className="flex cursor-pointer flex-col items-center gap-1.5 text-center">
             <Upload className="h-6 w-6 text-[#287A3D]" />
             <span className="text-sm font-semibold text-[#17221A]">Upload up to 4 Equipment Photos</span>
@@ -264,9 +381,10 @@ export function OwnerAddEquipmentPage() {
         </div>
 
         <button type="submit" disabled={submitting || categoriesLoading || categoriesFailed || categories.length === 0} className="btn-primary">
-          {submitting ? 'Submitting...' : 'Create Equipment Listing'}
+          {submitting ? 'Saving...' : editing ? 'Save Equipment Changes' : 'Create Equipment Listing'}
         </button>
       </form>
+      )}
     </div>
   );
 }

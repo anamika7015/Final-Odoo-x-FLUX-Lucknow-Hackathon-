@@ -17,6 +17,7 @@ import {
 } from '../services/razorpay.service.js';
 import { ApiError, asyncHandler, sendSuccess } from '../utils/api.js';
 import { generateCode } from '../utils/crypto.js';
+import { broadcastAvailabilityUpdate } from '../services/realtime.service.js';
 
 async function markBookingPaid({ booking, paymentDoc, razorpayPaymentId = '', razorpaySignature = '' }) {
   if (paymentDoc.status === PAYMENT_STATUS.PAID && booking.bookingStatus === BOOKING_STATUS.CONFIRMED) {
@@ -39,7 +40,9 @@ async function markBookingPaid({ booking, paymentDoc, razorpayPaymentId = '', ra
       note: 'Payment verified and booking confirmed',
     });
   }
+  if (booking.couponUsageStatus === 'RESERVED') booking.couponUsageStatus = 'REDEEMED';
   await booking.save();
+  broadcastAvailabilityUpdate({ equipmentId: booking.equipmentId, ownerId: booking.ownerId, bookingStatus: booking.bookingStatus });
 
   await EquipmentUnit.updateOne(
     { _id: booking.equipmentUnitId },

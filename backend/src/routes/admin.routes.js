@@ -2,7 +2,6 @@ import { Router } from 'express';
 import { ROLES } from '../constants/index.js';
 import {
   approveEquipment,
-  createCategory,
   deleteAdminListing,
   deleteOwner,
   getAdminDashboard,
@@ -14,12 +13,24 @@ import {
   listAdminPayments,
   listFarmers,
   listOwners,
-  updateCategory,
   updateListingVisibility,
+  updateAdminListing,
   updateOwnerAccountStatus,
   updateUserStatus,
 } from '../controllers/admin.controller.js';
+import {
+  createEquipmentCategory,
+  deleteEquipmentCategory,
+  listManagedEquipmentCategories,
+  updateEquipmentCategory,
+} from '../controllers/category.controller.js';
 import { authenticate, authorize } from '../middleware/auth.js';
+import { validate } from '../middleware/validate.js';
+import {
+  equipmentCategoryCreateSchema,
+  equipmentCategoryUpdateSchema,
+  equipmentUpdateSchema,
+} from '../validators/index.js';
 
 const router = Router();
 
@@ -33,11 +44,14 @@ router.patch('/owners/:id/status', updateOwnerAccountStatus);
 router.delete('/owners/:id', deleteOwner);
 router.get('/operators', listAdminOperators);
 router.get('/equipment', listAdminEquipment);
+router.patch('/equipment/:id', validate(equipmentUpdateSchema), updateAdminListing);
 router.patch('/equipment/:id/approve', approveEquipment);
 router.patch('/equipment/:id/visibility', updateListingVisibility);
 router.delete('/equipment/:id', deleteAdminListing);
-router.post('/categories', createCategory);
-router.patch('/categories/:id', updateCategory);
+router.get('/categories', listManagedEquipmentCategories);
+router.post('/categories', validate(equipmentCategoryCreateSchema), createEquipmentCategory);
+router.patch('/categories/:id', validate(equipmentCategoryUpdateSchema), updateEquipmentCategory);
+router.delete('/categories/:id', deleteEquipmentCategory);
 router.get('/bookings', listAdminBookings);
 router.get('/payments', listAdminPayments);
 router.patch('/users/:id/status', updateUserStatus);
