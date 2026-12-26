@@ -432,7 +432,6 @@ async function seed() {
           condition: 'EXCELLENT',
           availabilityStatus: UNIT_AVAILABILITY.AVAILABLE,
           currentEngineHours: 120 * i,
-          currentLocation: { type: 'Point', coordinates: [75.8312, 22.9767] },
         });
       }
     }
@@ -474,8 +473,6 @@ async function seed() {
       },
       bookingStatus: BOOKING_STATUS.IN_PROGRESS,
       paymentStatus: PAYMENT_STATUS.PAID,
-      trackingActive: true,
-      latestLocation: { lat: 22.8492, lng: 75.5415, accuracy: 12, recordedAt: new Date() },
       statusHistory: [
         { status: BOOKING_STATUS.PENDING_PAYMENT, note: 'Demo booking created' },
         { status: BOOKING_STATUS.CONFIRMED, note: 'Demo payment recorded' },
