@@ -77,15 +77,32 @@ export function OperatorActiveTripPage() {
     if (!navigator.geolocation) {
       return toast.error('Geolocation is not supported by this browser');
     }
+    if (!window.isSecureContext) {
+      return toast.error('GPS tracking requires a secure HTTPS connection');
+    }
     const socket = connectSocket(accessToken);
     if (!socket) return toast.error('Not connected to live server');
 
-    await api.post(`/tracking/${bookingId}/start`);
-    await statusMutation.mutateAsync({ id: bookingId, status: 'ON_THE_WAY' });
-    setTrackingId(bookingId);
+    try {
+      const position = await new Promise((resolve, reject) => {
+        navigator.geolocation.getCurrentPosition(resolve, reject, {
+          enableHighAccuracy: true,
+          maximumAge: 5000,
+          timeout: 15000,
+        });
+      });
+      await api.post(`/tracking/${bookingId}/start`);
+      const job = jobs.find((item) => item._id === bookingId);
+      if (['READY', 'CONFIRMED'].includes(job?.bookingStatus)) {
+        try {
+          await statusMutation.mutateAsync({ id: bookingId, status: 'ON_THE_WAY' });
+        } catch (error) {
+          await api.post(`/tracking/${bookingId}/stop`);
+          throw error;
+        }
+      }
 
-    watchIdRef.current = navigator.geolocation.watchPosition(
-      (pos) => {
+      const publishPosition = (pos) => {
         const payload = {
           bookingId,
           lat: pos.coords.latitude,
@@ -97,13 +114,26 @@ export function OperatorActiveTripPage() {
         };
         setLastCoord(payload);
         socket.emit('tracking:location:update', payload);
-      },
-      (err) => {
-        toast.error(`GPS permission error: ${err.message}`);
-      },
-      { enableHighAccuracy: true, maximumAge: 5000, timeout: 10000 }
-    );
-    toast.success('Live foreground GPS tracking started');
+      };
+      publishPosition(position);
+      setTrackingId(bookingId);
+      watchIdRef.current = navigator.geolocation.watchPosition(
+        publishPosition,
+        (error) => {
+          if (watchIdRef.current !== null) navigator.geolocation.clearWatch(watchIdRef.current);
+          watchIdRef.current = null;
+          setTrackingId(null);
+          void api.post(`/tracking/${bookingId}/stop`).catch(() => {
+            toast.error('Could not stop server-side GPS tracking; contact support if it remains active.');
+          });
+          toast.error(`GPS tracking stopped: ${error.message}`);
+        },
+        { enableHighAccuracy: true, maximumAge: 5000, timeout: 15000 }
+      );
+      toast.success('Live foreground GPS tracking started');
+    } catch (error) {
+      toast.error(error.response?.data?.message || error.message || 'Could not start GPS tracking');
+    }
   };
 
   const stopLiveGPS = async (bookingId) => {
@@ -111,9 +141,13 @@ export function OperatorActiveTripPage() {
       navigator.geolocation.clearWatch(watchIdRef.current);
       watchIdRef.current = null;
     }
-    await api.post(`/tracking/${bookingId}/stop`);
     setTrackingId(null);
-    toast.info('Live GPS tracking stopped');
+    try {
+      await api.post(`/tracking/${bookingId}/stop`);
+      toast.info('Live GPS tracking stopped');
+    } catch (error) {
+      toast.error(error.response?.data?.message || 'GPS updates stopped on this device, but server tracking could not be updated.');
+    }
   };
 
   if (isLoading) return <LoadingSkeleton rows={3} />;

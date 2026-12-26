@@ -12,11 +12,21 @@ export const api = axios.create({
 let getAccessTokenFn = () => null;
 let onTokenRefreshedFn = () => {};
 let onAuthFailedFn = () => {};
+let refreshPromise = null;
 
 export function bindAuthCallbacks({ getAccessToken, onTokenRefreshed, onAuthFailed }) {
   getAccessTokenFn = getAccessToken;
   onTokenRefreshedFn = onTokenRefreshed;
   onAuthFailedFn = onAuthFailed;
+}
+
+export function refreshAccessToken() {
+  if (!refreshPromise) {
+    refreshPromise = api.post('/auth/refresh').finally(() => {
+      refreshPromise = null;
+    });
+  }
+  return refreshPromise;
 }
 
 api.interceptors.request.use((config) => {
@@ -44,12 +54,14 @@ api.interceptors.response.use(
     const original = error.config;
     if (
       error.response?.status === 401 &&
+      original &&
       !original?._retry &&
       !original?.url?.includes('/auth/refresh') &&
       !original?.url?.includes('/auth/login') &&
       !original?.url?.includes('/auth/google')
     ) {
       if (isRefreshing) {
+        original._retry = true;
         return new Promise((resolve, reject) => {
           pendingQueue.push({ resolve, reject });
         }).then((token) => {
@@ -62,7 +74,7 @@ api.interceptors.response.use(
       isRefreshing = true;
 
       try {
-        const res = await api.post('/auth/refresh');
+        const res = await refreshAccessToken();
         const nextToken = res.data?.data?.accessToken;
         const user = res.data?.data?.user;
         if (nextToken) {
@@ -74,7 +86,7 @@ api.interceptors.response.use(
         throw new Error('Refresh failed');
       } catch (err) {
         processQueue(err, null);
-        onAuthFailedFn();
+        if (err.response?.status === 401) onAuthFailedFn();
         return Promise.reject(err);
       } finally {
         isRefreshing = false;

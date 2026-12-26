@@ -477,7 +477,16 @@ export const updateAdminListing = asyncHandler(async (req, res) => {
   }
   Object.assign(listing, fields);
   if (pricing) listing.pricing = { ...listing.pricing.toObject(), ...pricing };
-  if (location) listing.location = { ...listing.location.toObject(), ...location };
+  if (location) {
+    const addressChanged = ['village', 'district', 'state', 'pincode'].some(
+      (key) => location[key] !== undefined && location[key] !== listing.location?.[key]
+    );
+    listing.location = {
+      ...listing.location.toObject(),
+      ...location,
+      ...(addressChanged ? { locationCaptured: false } : {}),
+    };
+  }
   if (status) listing.status = status;
   await listing.save();
 
@@ -492,7 +501,7 @@ export const updateAdminListing = asyncHandler(async (req, res) => {
 
 export const listAdminBookings = asyncHandler(async (_req, res) => {
   const bookings = await Booking.find()
-    .populate('equipmentId', 'name')
+    .populate('equipmentId', 'name location')
     .populate('farmerId', 'name phone')
     .populate('ownerId', 'name phone')
     .sort({ createdAt: -1 })

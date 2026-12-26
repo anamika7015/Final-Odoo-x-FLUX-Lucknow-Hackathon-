@@ -3,8 +3,8 @@ import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { useDispatch, useSelector } from 'react-redux';
 import { Toaster } from 'sonner';
 import { useQueryClient } from '@tanstack/react-query';
-import { clearAuth, setCredentials, setInitialized, setUser } from '@/app/store';
-import { api, bindAuthCallbacks } from '@/services/api';
+import { clearAuth, setBootstrapError, setCredentials, setInitialized, setUser } from '@/app/store';
+import { api, bindAuthCallbacks, refreshAccessToken } from '@/services/api';
 import { PublicLayout } from '@/layouts/PublicLayout';
 import { DashboardLayout } from '@/layouts/DashboardLayout';
 import { ProtectedRoute } from '@/routes/ProtectedRoute';
@@ -55,7 +55,7 @@ function RouteContent({ children }) {
 export default function App() {
   const dispatch = useDispatch();
   const queryClient = useQueryClient();
-  const accessToken = useSelector((state) => state.auth.accessToken);
+  const { accessToken, user } = useSelector((state) => state.auth);
 
   useEffect(() => {
     bindAuthCallbacks({
@@ -96,35 +96,55 @@ export default function App() {
       queryClient.invalidateQueries({ queryKey: ['owner-operators'] });
       queryClient.invalidateQueries({ queryKey: ['/admin/operators'] });
     };
+    const onNotification = () => {
+      queryClient.invalidateQueries({ queryKey: ['notifications'] });
+      queryClient.invalidateQueries({ queryKey: ['unread-count'] });
+      queryClient.invalidateQueries({ queryKey: ['farmer-dashboard'] });
+      queryClient.invalidateQueries({ queryKey: ['owner-dashboard'] });
+      queryClient.invalidateQueries({ queryKey: ['admin-dashboard'] });
+    };
     socket.on('availability:updated', onAvailabilityUpdate);
     socket.on('operator:status:updated', onOperatorUpdate);
+    socket.on('notification:new', onNotification);
     return () => {
       socket.off('availability:updated', onAvailabilityUpdate);
       socket.off('operator:status:updated', onOperatorUpdate);
+      socket.off('notification:new', onNotification);
     };
   }, [accessToken, queryClient]);
 
   useEffect(() => {
     let mounted = true;
     async function bootstrapSession() {
-      if (!accessToken) {
+      if (accessToken && user) {
         dispatch(setInitialized(true));
         return;
       }
       try {
-        const res = await api.get('/auth/me');
-        if (mounted) dispatch(setUser(res.data.data.user));
+        const res = accessToken
+          ? await api.get('/auth/me')
+          : await refreshAccessToken();
+        if (mounted) {
+          if (res.data?.data?.accessToken) {
+            dispatch(setCredentials({
+              accessToken: res.data.data.accessToken,
+              user: res.data.data.user,
+            }));
+          } else {
+            dispatch(setUser(res.data.data.user));
+          }
+        }
       } catch (error) {
         if (!mounted) return;
         if (error.response?.status === 401) dispatch(clearAuth());
-        else dispatch(setInitialized(true));
+        else dispatch(setBootstrapError(true));
       }
     }
     bootstrapSession();
     return () => {
       mounted = false;
     };
-  }, [accessToken, dispatch]);
+  }, [accessToken, dispatch, user]);
 
   return (
     <BrowserRouter>

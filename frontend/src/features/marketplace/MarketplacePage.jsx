@@ -194,6 +194,7 @@ export function MarketplacePage() {
             <option value="HOUR">Per Hour</option>
             <option value="ACRE">Per Acre</option>
             <option value="DAY">Per Day</option>
+            <option value="WEEK">Per Week</option>
           </select>
           <label className="inline-flex items-center gap-1.5 cursor-pointer text-[#17221A]">
             <input

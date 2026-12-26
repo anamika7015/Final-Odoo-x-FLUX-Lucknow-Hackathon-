@@ -20,6 +20,14 @@ const CONFIRM_LABELS = {
   ADMIN_SET_OWNER_STATUS: 'Confirm moderation action',
 };
 
+function getChatErrorMessage(error) {
+  const status = error.response?.status;
+  if (!error.response) return 'Could not reach the Dharti API. Check your connection and API URL, then retry.';
+  if (status === 503) return error.response.data?.message || 'DHARTI AI is not configured or is temporarily rate-limited.';
+  if (status === 502) return 'The AI provider is temporarily unavailable. Please retry in a moment.';
+  return error.response.data?.message || 'DHARTI AI could not reply. Please try again.';
+}
+
 function getActionSuccessMessage(action, result) {
   if (action.type === 'CREATE_OWNER_EQUIPMENT') {
     const listing = result?.listing;
@@ -47,6 +55,7 @@ export function DhartiAIWidget() {
   const [draft, setDraft] = useState('');
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
+  const [retryText, setRetryText] = useState('');
   const [actionPendingId, setActionPendingId] = useState('');
   const prompts = PROMPTS_BY_ROLE[user?.role] || PROMPTS_BY_ROLE.GUEST;
 
@@ -81,8 +90,10 @@ export function DhartiAIWidget() {
           serverResult: Boolean(data.serverResult),
         },
       ].slice(-12));
+      setRetryText('');
     } catch (err) {
-      setError(err.response?.data?.message || 'DHARTI AI could not reply. Please try again.');
+      setError(getChatErrorMessage(err));
+      setRetryText(content);
     } finally {
       setPending(false);
     }
@@ -236,7 +247,12 @@ export function DhartiAIWidget() {
               </div>
             ))}
             {pending && <div className="mr-auto rounded-xl border border-[#E3E9E1] bg-white px-3 py-2 text-sm text-[#647067]">DHARTI AI is typing…</div>}
-            {error && <div role="alert" className="rounded-lg bg-red-50 p-2 text-xs text-red-700">{error}</div>}
+            {error && (
+              <div role="alert" className="rounded-lg bg-red-50 p-2 text-xs text-red-700">
+                <p>{error}</p>
+                {retryText && <button type="button" disabled={pending} onClick={() => sendMessage(retryText)} className="mt-1 font-semibold underline disabled:opacity-50">Retry</button>}
+              </div>
+            )}
             {messages.length === 0 && <div className="flex flex-wrap gap-2">{prompts.map((prompt) => <button key={prompt} type="button" onClick={() => sendMessage(prompt)} className="rounded-full border border-[#C9D8C6] bg-white px-3 py-1.5 text-left text-xs text-[#287A3D] hover:bg-[#EAF5E8]">{prompt}</button>)}</div>}
           </div>
           <form onSubmit={(event) => { event.preventDefault(); sendMessage(); }} className="flex items-center gap-2 border-t border-[#E3E9E1] bg-white p-3">

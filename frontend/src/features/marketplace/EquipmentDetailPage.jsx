@@ -133,7 +133,9 @@ export function EquipmentDetailPage() {
     ? Number(quantity || 0)
     : eq.pricing.unit === 'DAY'
       ? Math.ceil(durationHours / 24)
-      : Math.ceil(durationHours);
+      : eq.pricing.unit === 'WEEK'
+        ? Math.ceil(durationHours / 168)
+        : Math.ceil(durationHours);
   const offerPercent = Number(eq.pricing.offerPercent || 0);
   const originalBaseAmount = Number(eq.pricing.amount) * billableQuantity;
   const offerDiscount = Math.round(originalBaseAmount * offerPercent / 100);
@@ -440,7 +442,7 @@ export function EquipmentDetailPage() {
               {eq.pricing.unit === 'ACRE' ? (
               <div>
                 <label className="block text-xs font-semibold text-[#17221A] mb-1">
-                  Quantity ({eq.pricing.unit === 'ACRE' ? 'Acres' : eq.pricing.unit === 'DAY' ? 'Days' : 'Hours'})
+                  Quantity ({eq.pricing.unit === 'ACRE' ? 'Acres' : eq.pricing.unit === 'DAY' ? 'Days' : eq.pricing.unit === 'WEEK' ? 'Weeks' : 'Hours'})
                 </label>
                 <input
                   type="number"
@@ -454,7 +456,7 @@ export function EquipmentDetailPage() {
               </div>
               ) : (
                 <div className="rounded-lg bg-[#F8FAF6] px-3 py-2 text-sm text-[#647067]">
-                  Rental duration: <strong className="text-[#17221A]">{billableQuantity} {eq.pricing.unit === 'DAY' ? 'day(s)' : 'hour(s)'}</strong>
+                  Rental duration: <strong className="text-[#17221A]">{billableQuantity} {eq.pricing.unit === 'DAY' ? 'day(s)' : eq.pricing.unit === 'WEEK' ? 'week(s)' : 'hour(s)'}</strong>
                 </div>
               )}
 

@@ -33,6 +33,7 @@ export const PRICING_UNITS = Object.freeze({
   HOUR: 'HOUR',
   ACRE: 'ACRE',
   DAY: 'DAY',
+  WEEK: 'WEEK',
 });
 
 export const UNIT_AVAILABILITY = Object.freeze({

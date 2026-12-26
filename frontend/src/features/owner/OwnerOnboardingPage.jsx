@@ -58,8 +58,8 @@ function profileToForm(profile) {
     address: {
       ...EMPTY_FORM.address,
       ...(profile?.address || {}),
-      lat: profile?.address?.location?.coordinates?.[1] ?? '',
-      lng: profile?.address?.location?.coordinates?.[0] ?? '',
+      lat: profile?.address?.locationCaptured ? profile.address.location?.coordinates?.[1] ?? '' : '',
+      lng: profile?.address?.locationCaptured ? profile.address.location?.coordinates?.[0] ?? '' : '',
     },
     taxDetails: { ...EMPTY_FORM.taxDetails, ...(profile?.taxDetails || {}) },
     payoutDetails: {
@@ -108,6 +108,16 @@ export function OwnerOnboardingPage() {
   const [locating, setLocating] = useState(false);
   const [form, setForm] = useState(EMPTY_FORM);
   const [passwords, setPasswords] = useState({ currentPassword: '', newPassword: '', confirmPassword: '' });
+  const updateAddressField = (field, value) => {
+    setForm((current) => ({
+      ...current,
+      address: {
+        ...current.address,
+        [field]: value,
+        ...(['street', 'village', 'district', 'state', 'pincode'].includes(field) ? { lat: '', lng: '' } : {}),
+      },
+    }));
+  };
 
   const { data: profile, isLoading, isError } = useQuery({
     queryKey: ['owner-profile'],
@@ -300,7 +310,7 @@ export function OwnerOnboardingPage() {
             <ProfileRow label="Address" value={[ownerAddress.street, ownerAddress.village].filter(Boolean).join(', ')} />
             <ProfileRow label="District / State" value={[ownerAddress.district, ownerAddress.state, ownerAddress.pincode].filter(Boolean).join(', ')} />
             <ProfileRow label="Service radius" value={ownerAddress.serviceRadiusKm ? `${ownerAddress.serviceRadiusKm} km` : ''} />
-            <ProfileRow label="Map coordinates" value={ownerAddress.location?.coordinates?.length === 2 ? `${ownerAddress.location.coordinates[1]}, ${ownerAddress.location.coordinates[0]}` : ''} />
+            <ProfileRow label="Map coordinates" value={ownerAddress.locationCaptured && ownerAddress.location?.coordinates?.length === 2 ? `${ownerAddress.location.coordinates[1]}, ${ownerAddress.location.coordinates[0]}` : ''} />
             <ProfileRow
               label="Google Maps link"
               value={ownerAddress.googleMapsLink ? (
@@ -416,12 +426,12 @@ export function OwnerOnboardingPage() {
                     <LocateFixed className="h-4 w-4" /> {locating ? 'Detecting…' : 'Use current location'}
                   </button>
                 </div>
-                <TextInput label="Street address" value={form.address.street} onChange={(e) => setForm({ ...form, address: { ...form.address, street: e.target.value } })} />
-                <TextInput label="Village / city" value={form.address.village} onChange={(e) => setForm({ ...form, address: { ...form.address, village: e.target.value } })} />
-                <TextInput label="District" required value={form.address.district} onChange={(e) => setForm({ ...form, address: { ...form.address, district: e.target.value } })} />
-                <TextInput label="State" required value={form.address.state} onChange={(e) => setForm({ ...form, address: { ...form.address, state: e.target.value } })} />
-                <TextInput label="Pincode" value={form.address.pincode} onChange={(e) => setForm({ ...form, address: { ...form.address, pincode: e.target.value } })} />
-                <TextInput label="Google Maps link" type="url" value={form.address.googleMapsLink} onChange={(e) => setForm({ ...form, address: { ...form.address, googleMapsLink: e.target.value } })} />
+                <TextInput label="Street address" value={form.address.street} onChange={(e) => updateAddressField('street', e.target.value)} />
+                <TextInput label="Village / city" value={form.address.village} onChange={(e) => updateAddressField('village', e.target.value)} />
+                <TextInput label="District" required value={form.address.district} onChange={(e) => updateAddressField('district', e.target.value)} />
+                <TextInput label="State" required value={form.address.state} onChange={(e) => updateAddressField('state', e.target.value)} />
+                <TextInput label="Pincode" value={form.address.pincode} onChange={(e) => updateAddressField('pincode', e.target.value)} />
+                <TextInput label="Google Maps link" type="url" value={form.address.googleMapsLink} onChange={(e) => updateAddressField('googleMapsLink', e.target.value)} />
                 <TextInput label="Latitude" type="number" step="any" min="-90" max="90" value={form.address.lat} onChange={(e) => setForm({ ...form, address: { ...form.address, lat: e.target.value } })} />
                 <TextInput label="Longitude" type="number" step="any" min="-180" max="180" value={form.address.lng} onChange={(e) => setForm({ ...form, address: { ...form.address, lng: e.target.value } })} />
                 <TextInput label="Service radius (km)" type="number" min="1" max="500" value={form.address.serviceRadiusKm} onChange={(e) => setForm({ ...form, address: { ...form.address, serviceRadiusKm: Number(e.target.value) } })} />

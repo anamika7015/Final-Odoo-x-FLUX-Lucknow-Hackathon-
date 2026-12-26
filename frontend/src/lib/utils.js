@@ -5,8 +5,11 @@ export function cn(...inputs) {
   return twMerge(clsx(inputs));
 }
 
-export const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000/api/v1';
-export const SOCKET_URL = import.meta.env.VITE_SOCKET_URL || 'http://localhost:5000';
+const developmentApiUrl = 'http://localhost:5000/api/v1';
+export const API_BASE_URL = import.meta.env.VITE_API_BASE_URL
+  || (import.meta.env.DEV ? developmentApiUrl : `${window.location.origin}/api/v1`);
+export const SOCKET_URL = import.meta.env.VITE_SOCKET_URL
+  || (import.meta.env.DEV ? 'http://localhost:5000' : window.location.origin);
 export const GOOGLE_CLIENT_ID = import.meta.env.VITE_GOOGLE_CLIENT_ID || '';
 
 export function formatCurrency(amount) {
@@ -38,7 +41,7 @@ export function formatDateTime(date) {
 }
 
 export function unitLabel(unit) {
-  const map = { HOUR: '/hr', ACRE: '/acre', DAY: '/day' };
+  const map = { HOUR: '/hr', ACRE: '/acre', DAY: '/day', WEEK: '/wk' };
   return map[unit] || '';
 }
 

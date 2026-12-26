@@ -102,8 +102,9 @@ export function DashboardSidebar({ mobileOpen, onCloseMobile, collapsed, onToggl
   const handleLogout = async () => {
     try {
       await api.post('/auth/logout');
-    } catch {
-      // ignore logout error
+    } catch (error) {
+      toast.error(error.response?.data?.message || 'Could not securely end your session. Check your connection and try again.');
+      return;
     }
     disconnectSocket();
     dispatch(clearAuth());

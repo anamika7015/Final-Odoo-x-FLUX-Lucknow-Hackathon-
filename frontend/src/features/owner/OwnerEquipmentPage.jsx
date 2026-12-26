@@ -116,25 +116,10 @@ export function OwnerAddEquipmentPage() {
   const [form, setForm] = useState({
     name: '',
     categoryId: '',
-    brand: '',
-    model: '',
-    horsepowerOrCapacity: '',
-    specifications: '{}',
     description: '',
     amount: 1000,
     unit: 'HOUR',
     offerPercent: 0,
-    securityDeposit: 0,
-    lateFeePerUnit: 0,
-    deliveryCharge: 0,
-    village: '',
-    district: 'Indore',
-    state: 'Madhya Pradesh',
-    operatorIncluded: true,
-    dieselIncluded: false,
-    deliveryAvailable: true,
-    initialUnits: 1,
-    status: 'APPROVED',
   });
   const [submitting, setSubmitting] = useState(false);
   const existing = existingResult?.listing;
@@ -145,26 +130,10 @@ export function OwnerAddEquipmentPage() {
       ...current,
       name: existing.name || '',
       categoryId: existing.categoryId?._id || existing.categoryId || '',
-      brand: existing.brand || '',
-      model: existing.model || '',
-      horsepowerOrCapacity: existing.horsepowerOrCapacity || '',
-      specifications: JSON.stringify(existing.specifications || {}, null, 2),
       description: existing.description || '',
       amount: existing.pricing?.amount ?? 0,
       unit: existing.pricing?.unit || 'HOUR',
-      offerPercent: existing.pricing?.offerPercent || 0,
-      securityDeposit: existing.pricing?.securityDeposit || 0,
-      lateFeePerUnit: existing.pricing?.lateFeePerUnit || 0,
-      deliveryCharge: existing.pricing?.deliveryCharge || 0,
-      village: existing.location?.village || '',
-      district: existing.location?.district || '',
-      state: existing.location?.state || '',
-      operatorIncluded: Boolean(existing.operatorIncluded),
-      dieselIncluded: Boolean(existing.dieselIncluded),
-      deliveryAvailable: Boolean(existing.deliveryAvailable),
-      rentalConditions: existing.rentalConditions || '',
-      manufacturingYear: existing.manufacturingYear || '',
-      status: existing.status === 'PAUSED' ? 'PAUSED' : 'APPROVED',
+      offerPercent: existing.pricing?.offerPercent ?? 0,
     }));
   }, [existing]);
 
@@ -185,8 +154,9 @@ export function OwnerAddEquipmentPage() {
       e.target.value = '';
       return;
     }
-    if (picked.length > 4) {
-      toast.error('Maximum 4 images allowed per equipment listing');
+    const remainingSlots = 4 - (editing ? (existing?.images?.length || 0) : 0);
+    if (picked.length > remainingSlots) {
+      toast.error(`You can add up to ${remainingSlots} more equipment photo(s)`);
       return;
     }
     setFiles(picked);
@@ -196,43 +166,15 @@ export function OwnerAddEquipmentPage() {
     e.preventDefault();
     try {
       setSubmitting(true);
-      let specifications;
-      try {
-        specifications = JSON.parse(form.specifications || '{}');
-      } catch {
-        toast.error('Specifications must be valid JSON');
-        return;
-      }
-      if (!specifications || Array.isArray(specifications) || typeof specifications !== 'object' ||
-        Object.values(specifications).some((value) => typeof value !== 'string')) {
-        toast.error('Specifications must be an object with text values');
-        return;
-      }
       const payload = {
         categoryId: form.categoryId,
         name: form.name,
-        brand: form.brand,
-        model: form.model,
-        horsepowerOrCapacity: form.horsepowerOrCapacity,
-        specifications,
         description: form.description,
         pricing: {
           amount: Number(form.amount),
           unit: form.unit,
           offerPercent: Number(form.offerPercent),
-          securityDeposit: Number(form.securityDeposit),
-          lateFeePerUnit: Number(form.lateFeePerUnit),
-          deliveryCharge: Number(form.deliveryCharge),
         },
-        location: { village: form.village, district: form.district, state: form.state },
-        operatorIncluded: form.operatorIncluded,
-        dieselIncluded: form.dieselIncluded,
-        deliveryAvailable: form.deliveryAvailable,
-        ...(editing ? {
-          manufacturingYear: form.manufacturingYear ? Number(form.manufacturingYear) : undefined,
-          rentalConditions: form.rentalConditions,
-          status: form.status,
-        } : { initialUnits: Number(form.initialUnits) }),
       };
       const res = editing
         ? await api.patch(`/owners/equipment/${id}`, payload)
@@ -243,15 +185,17 @@ export function OwnerAddEquipmentPage() {
         files.forEach((f) => fd.append('images', f));
         try {
           await api.post(`/owners/equipment/${listingId}/images`, fd);
-        } catch (imgErr) {
-          toast.warning(imgErr.response?.data?.message || 'Listing created; upload images after configuring Cloudinary.');
+        } catch (imageError) {
+          toast.error(`Listing saved, but photos could not be uploaded: ${imageError.response?.data?.message || 'check Cloudinary configuration and retry from Edit Equipment'}`);
+          navigate('/owner/equipment');
+          return;
         }
       }
 
       toast.success(editing ? 'Equipment listing updated' : 'Equipment listing created');
       navigate('/owner/equipment');
     } catch (err) {
-      toast.error(err.response?.data?.message || 'Failed to create equipment');
+      toast.error(err.response?.data?.message || `Failed to ${editing ? 'update' : 'create'} equipment`);
     } finally {
       setSubmitting(false);
     }
@@ -259,13 +203,13 @@ export function OwnerAddEquipmentPage() {
 
   return (
     <div className="max-w-3xl">
-      <PageHeader title={editing ? 'Edit Equipment' : 'Add New Equipment'} description={editing ? 'Update listing details, offer pricing, availability, and photos.' : 'Create a listing with pricing, physical unit count, and up to 4 photos.'} />
+      <PageHeader title={editing ? 'Edit Equipment' : 'Add New Equipment'} description="Enter the essential details and upload equipment photos. Your owner profile location is applied automatically." />
       {editing && equipmentLoading ? <LoadingSkeleton rows={5} /> : (
       <form onSubmit={handleSubmit} className="card p-6 space-y-4">
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <div className="sm:col-span-2">
-            <label className="text-xs font-semibold text-[#17221A]">Equipment Name</label>
-            <input required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="e.g. Mahindra 575 DI + Rotavator" className="input-field mt-1" />
+            <label className="text-xs font-semibold text-[#17221A]">Equipment title</label>
+            <input required minLength={3} maxLength={140} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="e.g. Tractor" className="input-field mt-1" />
           </div>
           <div>
             <label className="text-xs font-semibold text-[#17221A]">Category</label>
@@ -279,22 +223,8 @@ export function OwnerAddEquipmentPage() {
             {!categoriesLoading && !categoriesFailed && categories.length === 0 && <p className="mt-1 text-xs text-[#647067]">No active categories are available. Ask an administrator to add categories.</p>}
           </div>
           <div>
-            <label className="text-xs font-semibold text-[#17221A]">Horsepower / Capacity</label>
-            <input value={form.horsepowerOrCapacity} onChange={(e) => setForm({ ...form, horsepowerOrCapacity: e.target.value })} placeholder="e.g. 50 HP" className="input-field mt-1" />
-          </div>
-          <div>
-            <label className="text-xs font-semibold text-[#17221A]">Brand</label>
-            <input value={form.brand} onChange={(e) => setForm({ ...form, brand: e.target.value })} className="input-field mt-1" />
-          </div>
-          <div>
-            <label className="text-xs font-semibold text-[#17221A]">Physical Units Owned</label>
-            {editing
-              ? <p className="input-field mt-1">{existingResult?.units?.length || 0} units</p>
-              : <input type="number" min="1" max="25" value={form.initialUnits} onChange={(e) => setForm({ ...form, initialUnits: e.target.value })} className="input-field mt-1" />}
-          </div>
-          <div>
             <label className="text-xs font-semibold text-[#17221A]">Rental Price (₹)</label>
-            <input required type="number" min="1" value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} className="input-field mt-1" />
+            <input required type="number" min="1" step="0.01" value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} className="input-field mt-1" />
           </div>
           <div>
             <label className="text-xs font-semibold text-[#17221A]">Pricing Unit</label>
@@ -302,56 +232,28 @@ export function OwnerAddEquipmentPage() {
               <option value="HOUR">Per Hour</option>
               <option value="ACRE">Per Acre</option>
               <option value="DAY">Per Day</option>
+              <option value="WEEK">Per Week</option>
             </select>
           </div>
           <div>
-            <label className="text-xs font-semibold text-[#17221A]">Offer Discount (%)</label>
-            <input type="number" min="0" max="100" value={form.offerPercent} onChange={(e) => setForm({ ...form, offerPercent: e.target.value })} className="input-field mt-1" />
-          </div>
-          {editing && <div>
-            <label className="text-xs font-semibold text-[#17221A]">Listing Status</label>
-            <select value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value })} className="input-field mt-1">
-              <option value="APPROVED">Active</option><option value="PAUSED">Inactive</option>
-            </select>
-          </div>}
-          <div>
-            <label className="text-xs font-semibold text-[#17221A]">Security Deposit (₹)</label>
-            <input type="number" min="0" value={form.securityDeposit} onChange={(e) => setForm({ ...form, securityDeposit: e.target.value })} className="input-field mt-1" />
-          </div>
-          <div>
-            <label className="text-xs font-semibold text-[#17221A]">Delivery Charge (₹)</label>
-            <input type="number" min="0" value={form.deliveryCharge} onChange={(e) => setForm({ ...form, deliveryCharge: e.target.value })} className="input-field mt-1" />
-          </div>
-          <div>
-            <label className="text-xs font-semibold text-[#17221A]">District</label>
-            <input required value={form.district} onChange={(e) => setForm({ ...form, district: e.target.value })} className="input-field mt-1" />
-          </div>
-          <div>
-            <label className="text-xs font-semibold text-[#17221A]">State</label>
-            <input required value={form.state} onChange={(e) => setForm({ ...form, state: e.target.value })} className="input-field mt-1" />
-          </div>
-          <div>
-            <label className="text-xs font-semibold text-[#17221A]">Manufacturing Year</label>
-            <input type="number" min="1980" max="2030" value={form.manufacturingYear || ''} onChange={(e) => setForm({ ...form, manufacturingYear: e.target.value })} className="input-field mt-1" />
+            <label className="text-xs font-semibold text-[#17221A]">Discount offer (%)</label>
+            <input
+              type="number"
+              min="0"
+              max="100"
+              step="0.1"
+              value={form.offerPercent}
+              onChange={(e) => setForm({ ...form, offerPercent: e.target.value })}
+              className="input-field mt-1"
+            />
+            <p className="mt-1 text-xs text-[#647067]">
+              Final price: {formatCurrency(Number(form.amount || 0) * (1 - Number(form.offerPercent || 0) / 100))}{unitLabel(form.unit)}
+            </p>
           </div>
           <div className="sm:col-span-2">
             <label className="text-xs font-semibold text-[#17221A]">Description</label>
-            <textarea rows="3" value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} className="input-field mt-1" />
+            <textarea required minLength={10} maxLength={3000} rows="4" value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} className="input-field mt-1" />
           </div>
-          <div className="sm:col-span-2">
-            <label className="text-xs font-semibold text-[#17221A]">Specifications (JSON, text values)</label>
-            <textarea rows="3" value={form.specifications} onChange={(e) => setForm({ ...form, specifications: e.target.value })} className="input-field mt-1 font-mono text-xs" />
-          </div>
-          <div className="sm:col-span-2">
-            <label className="text-xs font-semibold text-[#17221A]">Rental Conditions</label>
-            <textarea rows="2" value={form.rentalConditions || ''} onChange={(e) => setForm({ ...form, rentalConditions: e.target.value })} className="input-field mt-1" />
-          </div>
-        </div>
-
-        <div className="flex flex-wrap gap-5 text-sm">
-          <label className="flex items-center gap-2"><input type="checkbox" checked={form.operatorIncluded} onChange={(e) => setForm({ ...form, operatorIncluded: e.target.checked })} /> Operator Included</label>
-          <label className="flex items-center gap-2"><input type="checkbox" checked={form.dieselIncluded} onChange={(e) => setForm({ ...form, dieselIncluded: e.target.checked })} /> Diesel Included</label>
-          <label className="flex items-center gap-2"><input type="checkbox" checked={form.deliveryAvailable} onChange={(e) => setForm({ ...form, deliveryAvailable: e.target.checked })} /> Delivery Available</label>
         </div>
 
         <div className="rounded-xl border-2 border-dashed border-[#E3E9E1] bg-[#F8FAF6] p-4">

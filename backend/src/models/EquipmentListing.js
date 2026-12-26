@@ -44,6 +44,7 @@ const equipmentListingSchema = new mongoose.Schema(
       district: { type: String, required: true, trim: true, index: true },
       state: { type: String, required: true, trim: true, index: true },
       pincode: { type: String, trim: true, default: '' },
+      locationCaptured: { type: Boolean, default: false },
       geo: {
         type: { type: String, enum: ['Point'], default: 'Point' },
         coordinates: { type: [Number], default: [75.8577, 22.7196] },

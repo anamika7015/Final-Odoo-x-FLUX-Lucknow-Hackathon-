@@ -1,7 +1,7 @@
 import { Server } from 'socket.io';
 import jwt from 'jsonwebtoken';
 import { env } from '../config/env.js';
-import { ROLES } from '../constants/index.js';
+import { BOOKING_STATUS, ROLES } from '../constants/index.js';
 import { Booking, EquipmentUnit, LocationHistory, User } from '../models/index.js';
 import { registerSocketIO } from '../services/notification.service.js';
 
@@ -93,7 +93,17 @@ export function initSockets(httpServer) {
     socket.on('tracking:location:update', async (payload = {}) => {
       try {
         const { bookingId, lat, lng, accuracy = 0, heading = null, speed = null, recordedAt } = payload;
-        if (!bookingId || !isValidCoord(lat, lng)) {
+        const now = Date.now();
+        const ts = recordedAt ? new Date(recordedAt) : new Date(now);
+        if (
+          !bookingId
+          || !isValidCoord(lat, lng)
+          || !Number.isFinite(accuracy)
+          || accuracy < 0
+          || !Number.isFinite(ts.getTime())
+          || ts.getTime() > now + 60_000
+          || ts.getTime() < now - 10 * 60_000
+        ) {
           return socket.emit('tracking:error', { message: 'Invalid location payload' });
         }
 
@@ -107,12 +117,24 @@ export function initSockets(httpServer) {
         if (!isAuthorizedOperator) {
           return socket.emit('tracking:error', { message: 'Only the assigned operator can publish GPS updates' });
         }
+        if (
+          !booking.trackingActive
+          || ![
+            BOOKING_STATUS.READY,
+            BOOKING_STATUS.ON_THE_WAY,
+            BOOKING_STATUS.IN_PROGRESS,
+            BOOKING_STATUS.RETURN_PENDING,
+            BOOKING_STATUS.OVERDUE,
+          ].includes(booking.bookingStatus)
+        ) {
+          return socket.emit('tracking:error', { message: 'Tracking is not active for this booking' });
+        }
+        if (booking.latestLocation?.recordedAt && ts < booking.latestLocation.recordedAt) {
+          return socket.emit('tracking:error', { message: 'Location timestamp is older than the last saved position' });
+        }
 
-        const now = Date.now();
-        const ts = recordedAt ? new Date(recordedAt) : new Date(now);
         const locationData = { lat, lng, accuracy, heading, speed, recordedAt: ts.toISOString(), operatorId: userId };
 
-        booking.trackingActive = true;
         booking.latestLocation = { lat, lng, accuracy, recordedAt: ts };
         await booking.save();
 

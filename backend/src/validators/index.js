@@ -147,6 +147,15 @@ export const ownerOnboardingSchema = z.object({
   termsAccepted: z.boolean().optional(),
 });
 
+const equipmentLocationSchema = z.object({
+  village: z.string().max(120).optional(),
+  district: z.string().min(2).max(120),
+  state: z.string().min(2).max(120),
+  pincode: z.string().max(10).optional(),
+  lat: z.coerce.number().min(-90).max(90).optional(),
+  lng: z.coerce.number().min(-180).max(180).optional(),
+});
+
 export const equipmentCreateSchema = z.object({
   categoryId: z.string().min(1),
   name: z.string().min(3).max(140),
@@ -164,14 +173,7 @@ export const equipmentCreateSchema = z.object({
     lateFeePerUnit: z.coerce.number().min(0).default(0),
     deliveryCharge: z.coerce.number().min(0).default(0),
   }),
-  location: z.object({
-    village: z.string().max(120).optional(),
-    district: z.string().min(2).max(120),
-    state: z.string().min(2).max(120),
-    pincode: z.string().max(10).optional(),
-    lat: z.coerce.number().min(-90).max(90).optional(),
-    lng: z.coerce.number().min(-180).max(180).optional(),
-  }),
+  location: equipmentLocationSchema.optional(),
   serviceAreas: z.array(z.string()).optional(),
   operatorIncluded: z.boolean().optional(),
   dieselIncluded: z.boolean().optional(),
@@ -190,7 +192,7 @@ export const equipmentUpdateSchema = z.object({
   specifications: z.record(z.string()).optional(),
   horsepowerOrCapacity: z.string().max(80).optional(),
   pricing: equipmentCreateSchema.shape.pricing.partial().optional(),
-  location: equipmentCreateSchema.shape.location.partial().optional(),
+  location: equipmentLocationSchema.partial().optional(),
   serviceAreas: z.array(z.string()).optional(),
   operatorIncluded: z.boolean().optional(),
   dieselIncluded: z.boolean().optional(),
@@ -201,13 +203,10 @@ export const equipmentUpdateSchema = z.object({
 
 export const equipmentCategoryCreateSchema = z.object({
   name: z.string().trim().min(2).max(80),
-  description: z.string().trim().max(500).optional(),
-  image: z.string().url().max(1000).optional().or(z.literal('')),
-  icon: z.string().trim().max(40).optional(),
-  sortOrder: z.coerce.number().int().min(0).max(10000).optional(),
 });
 
-export const equipmentCategoryUpdateSchema = equipmentCategoryCreateSchema.partial().extend({
+export const equipmentCategoryUpdateSchema = z.object({
+  name: z.string().trim().min(2).max(80).optional(),
   isActive: z.boolean().optional(),
 });
 

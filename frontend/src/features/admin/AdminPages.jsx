@@ -422,7 +422,7 @@ export function AdminEquipmentPage() {
               </label>
               <label className="text-xs text-[#647067]">Pricing unit
                 <select className="input-field mt-1" value={editing.unit} onChange={(event) => setEditing({ ...editing, unit: event.target.value })}>
-                  <option value="HOUR">Per hour</option><option value="DAY">Per day</option><option value="ACRE">Per acre</option>
+                  <option value="HOUR">Per hour</option><option value="DAY">Per day</option><option value="WEEK">Per week</option><option value="ACRE">Per acre</option>
                 </select>
               </label>
               <label className="text-xs text-[#647067]">Offer percentage

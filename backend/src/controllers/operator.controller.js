@@ -1,4 +1,4 @@
-import { BOOKING_STATUS, UNIT_AVAILABILITY } from '../constants/index.js';
+import { BOOKING_STATUS, BOOKING_TRANSITIONS, UNIT_AVAILABILITY } from '../constants/index.js';
 import { Booking, EquipmentUnit, FuelLog, JobLog, OperatorAssignment, OperatorProfile } from '../models/index.js';
 import { CLOUDINARY_FOLDERS, uploadBufferToCloudinary } from '../services/cloudinary.service.js';
 import { broadcastAvailabilityUpdate, broadcastOperatorStatusUpdate } from '../services/realtime.service.js';
@@ -68,11 +68,17 @@ export const updateOperatorJobStatus = asyncHandler(async (req, res) => {
   const { status, note = '' } = req.body;
   const booking = await Booking.findOne({ _id: req.params.id, operatorId: req.user._id });
   if (!booking) throw new ApiError(404, 'Assigned job not found');
+  const operatorStatuses = [BOOKING_STATUS.ON_THE_WAY, BOOKING_STATUS.IN_PROGRESS, BOOKING_STATUS.RETURN_PENDING];
+  if (!operatorStatuses.includes(status) || !(BOOKING_TRANSITIONS[booking.bookingStatus] || []).includes(status)) {
+    throw new ApiError(400, `Operator cannot transition booking from ${booking.bookingStatus} to ${status}`);
+  }
 
   booking.bookingStatus = status;
   booking.statusHistory.push({ status, note, changedBy: req.user._id });
   if (status === BOOKING_STATUS.ON_THE_WAY) booking.trackingActive = true;
-  if ([BOOKING_STATUS.RETURNED, BOOKING_STATUS.COMPLETED].includes(status)) booking.trackingActive = false;
+  if ([BOOKING_STATUS.RETURN_PENDING, BOOKING_STATUS.RETURNED, BOOKING_STATUS.COMPLETED].includes(status)) {
+    booking.trackingActive = false;
+  }
   await booking.save();
   broadcastAvailabilityUpdate({ equipmentId: booking.equipmentId, ownerId: booking.ownerId, bookingStatus: booking.bookingStatus });
   broadcastOperatorStatusUpdate({
@@ -125,6 +131,9 @@ export const addOperatorFuelLog = asyncHandler(async (req, res) => {
 export const submitJobCompletion = asyncHandler(async (req, res) => {
   const booking = await Booking.findOne({ _id: req.params.id, operatorId: req.user._id });
   if (!booking) throw new ApiError(404, 'Assigned job not found');
+  if (booking.bookingStatus !== BOOKING_STATUS.IN_PROGRESS) {
+    throw new ApiError(400, 'Job completion can only be submitted for an in-progress booking');
+  }
 
   const completionImages = [];
   if (Array.isArray(req.files) && req.files.length > 0) {

@@ -14,6 +14,7 @@ import {
   rankListingsByBookingCount,
 } from '../src/services/marketplace.service.js';
 import { assertCouponApplies } from '../src/services/coupon.service.js';
+import { returnReminderIdempotencyKey } from '../src/jobs/scheduler.js';
 import { decryptText, encryptText, maskAccountNumber } from '../src/utils/crypto.js';
 import { farmerProfileSchema, ownerOnboardingSchema } from '../src/validators/index.js';
 
@@ -142,6 +143,19 @@ describe('Dharti Agri Rental — Core Business Logic & Security', () => {
       endDate: '2026-12-27T10:00:00Z',
       requestedQuantity: 2.5,
     })).toBe(2.5);
+  });
+
+  test('rounds weekly rentals and deduplicates reminders by India calendar day', () => {
+    expect(calculateBillableQuantity({
+      rentalUnit: 'WEEK',
+      startDate: '2026-12-27T08:00:00Z',
+      endDate: '2027-01-03T07:59:00Z',
+      requestedQuantity: 1,
+    })).toBe(1);
+    expect(returnReminderIdempotencyKey('booking-1', new Date('2026-12-27T18:27:00Z')))
+      .toBe(returnReminderIdempotencyKey('booking-1', new Date('2026-12-27T18:29:00Z')));
+    expect(returnReminderIdempotencyKey('booking-1', new Date('2026-12-27T18:29:00Z')))
+      .not.toBe(returnReminderIdempotencyKey('booking-1', new Date('2026-12-27T18:30:00Z')));
   });
 
   test('calculates return deposit settlement with late fee and verified damage', () => {

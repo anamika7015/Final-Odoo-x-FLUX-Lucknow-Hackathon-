@@ -1,4 +1,4 @@
-import { ROLES } from '../constants/index.js';
+import { BOOKING_STATUS, ROLES } from '../constants/index.js';
 import { Booking, LocationHistory } from '../models/index.js';
 import { ApiError, asyncHandler, sendSuccess } from '../utils/api.js';
 
@@ -19,6 +19,9 @@ export const startTracking = asyncHandler(async (req, res) => {
   if (String(booking.operatorId) !== uid && String(booking.ownerId) !== uid) {
     throw new ApiError(403, 'Only the assigned operator or owner can start tracking');
   }
+  if (![BOOKING_STATUS.CONFIRMED, BOOKING_STATUS.READY, BOOKING_STATUS.ON_THE_WAY, BOOKING_STATUS.IN_PROGRESS].includes(booking.bookingStatus)) {
+    throw new ApiError(400, 'Tracking is only available for an active equipment booking');
+  }
   booking.trackingActive = true;
   await booking.save();
   return sendSuccess(res, { message: 'Tracking started', data: { bookingId: booking._id, trackingActive: true } });
@@ -38,7 +41,7 @@ export const stopTracking = asyncHandler(async (req, res) => {
 
 export const getLatestLocation = asyncHandler(async (req, res) => {
   const booking = await Booking.findById(req.params.bookingId)
-    .populate('equipmentId', 'name images')
+    .populate('equipmentId', 'name images location')
     .populate('operatorId', 'name phone')
     .populate('fieldId', 'fieldName village district coordinates')
     .lean();

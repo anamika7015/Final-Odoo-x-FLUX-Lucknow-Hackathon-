@@ -15,6 +15,7 @@ import {
   EquipmentListing,
   EquipmentUnit,
   FarmerField,
+  FarmerProfile,
   OwnerProfile,
   User,
 } from '../models/index.js';
@@ -55,10 +56,54 @@ export const createBooking = asyncHandler(async (req, res) => {
     throw new ApiError(404, 'Equipment listing is not available for booking');
   }
 
-  if (fieldId) {
-    const field = await FarmerField.findOne({ _id: fieldId, farmerId: req.user._id }).lean();
-    if (!field) throw new ApiError(400, 'Selected field not found');
+  const field = fieldId
+    ? await FarmerField.findOne({ _id: fieldId, farmerId: req.user._id }).lean()
+    : null;
+  if (fieldId && !field) throw new ApiError(400, 'Selected field not found');
+  const farmerProfile = deliveryRequested && !field
+    ? await FarmerProfile.findOne({ userId: req.user._id })
+      .select('village district state pincode location')
+      .lean()
+    : null;
+  const locationSnapshot = (source, coordinates) => source ? {
+    address: {
+      village: source.village || '',
+      district: source.district || '',
+      state: source.state || '',
+      pincode: source.pincode || '',
+    },
+    ...(coordinates?.length === 2 ? { coordinates } : {}),
+  } : null;
+  const fieldCoordinates = field?.coordinatesCaptured
+    ? field.coordinates?.coordinates
+    : undefined;
+  const deliveryCoordinates = field
+    ? fieldCoordinates
+    : farmerProfile?.location?.coordinates;
+  const deliverySource = field || farmerProfile;
+  const hasDeliveryAddress = deliverySource && [
+    deliverySource.village,
+    deliverySource.district,
+    deliverySource.state,
+    deliverySource.pincode,
+  ].some(Boolean);
+  const deliveryLocation = hasDeliveryAddress || deliveryCoordinates?.length === 2
+    ? locationSnapshot(deliverySource, deliveryCoordinates)
+    : null;
+  if (deliveryRequested && !deliveryLocation) {
+    throw new ApiError(400, 'Select a saved field or complete your profile address before requesting delivery');
   }
+  const equipmentLocation = {
+    address: {
+      village: listing.location?.village || '',
+      district: listing.location?.district || '',
+      state: listing.location?.state || '',
+      pincode: listing.location?.pincode || '',
+    },
+    ...(listing.location?.locationCaptured && listing.location.geo?.coordinates?.length === 2
+      ? { coordinates: listing.location.geo.coordinates }
+      : {}),
+  };
 
   // Atomic check for an available physical machine unit
   const availableUnit = await findAvailableUnit({
@@ -123,6 +168,8 @@ export const createBooking = asyncHandler(async (req, res) => {
       couponId: couponReserved?._id || null,
       couponUsageStatus: couponReserved ? 'RESERVED' : 'NONE',
       fieldId: fieldId || null,
+      equipmentLocation,
+      deliveryLocation: deliveryRequested || field ? deliveryLocation : null,
       startDate: start,
       endDate: end,
       returnDueAt: end,
@@ -214,7 +261,7 @@ export const listMyBookings = asyncHandler(async (req, res) => {
     .populate('equipmentUnitId', 'assetCode condition')
     .populate('ownerId', 'name phone')
     .populate('operatorId', 'name phone')
-    .populate('fieldId', 'fieldName village district areaAcres')
+    .populate('fieldId', 'fieldName village district state areaAcres coordinates coordinatesCaptured')
     .sort({ createdAt: -1 })
     .lean();
 

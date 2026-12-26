@@ -5,7 +5,7 @@ import { toast } from 'sonner';
 import { api } from '@/services/api';
 import { LoadingSkeleton, PageHeader } from '@/components/shared/Feedback';
 
-const emptyCategory = { name: '', description: '', image: '', icon: 'Tractor', sortOrder: 0 };
+const emptyCategory = { name: '' };
 const emptyCoupon = {
   code: '',
   discountPercent: 10,
@@ -63,15 +63,11 @@ export function CategoryManagementPage({ baseUrl, title }) {
     <div className="space-y-5">
       <PageHeader title={title} description="Create and organize dynamic equipment categories used by listing forms and marketplace filters." />
       <form
-        className="card grid gap-3 p-4 sm:grid-cols-2 lg:grid-cols-3"
-        onSubmit={(event) => { event.preventDefault(); createMutation.mutate({ ...form, sortOrder: Number(form.sortOrder) }); }}
+        className="card flex max-w-xl flex-wrap gap-3 p-4"
+        onSubmit={(event) => { event.preventDefault(); createMutation.mutate({ name: form.name }); }}
       >
-        <input required minLength="2" maxLength="80" className="input-field" placeholder="Category name" value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} />
-        <input className="input-field" placeholder="Icon name (e.g. Tractor)" value={form.icon} onChange={(event) => setForm({ ...form, icon: event.target.value })} />
-        <input type="number" min="0" className="input-field" placeholder="Sort order" value={form.sortOrder} onChange={(event) => setForm({ ...form, sortOrder: event.target.value })} />
-        <input className="input-field sm:col-span-2 lg:col-span-1" placeholder="Optional image URL" value={form.image} onChange={(event) => setForm({ ...form, image: event.target.value })} />
-        <input className="input-field sm:col-span-2" placeholder="Short description" value={form.description} onChange={(event) => setForm({ ...form, description: event.target.value })} />
-        <button disabled={createMutation.isPending} className="btn-primary sm:col-span-2 lg:col-span-3" type="submit">
+        <input required minLength="2" maxLength="80" className="input-field min-w-0 flex-1" placeholder="Category name" value={form.name} onChange={(event) => setForm({ name: event.target.value })} />
+        <button disabled={createMutation.isPending} className="btn-primary" type="submit">
           {createMutation.isPending ? 'Saving…' : 'Create Category'}
         </button>
       </form>
@@ -89,13 +85,10 @@ export function CategoryManagementPage({ baseUrl, title }) {
         return (
           <div key={category._id} className="card space-y-3 p-4">
             {isEditing ? (
-              <div className="grid gap-3 sm:grid-cols-2">
-                <input className="input-field" value={draft.name} onChange={(event) => setEditing({ ...editing, values: { ...draft, name: event.target.value } })} />
-                <input className="input-field" value={draft.icon || ''} placeholder="Icon" onChange={(event) => setEditing({ ...editing, values: { ...draft, icon: event.target.value } })} />
-                <input className="input-field" value={draft.image || ''} placeholder="Image URL" onChange={(event) => setEditing({ ...editing, values: { ...draft, image: event.target.value } })} />
-                <input className="input-field" value={draft.description || ''} placeholder="Description" onChange={(event) => setEditing({ ...editing, values: { ...draft, description: event.target.value } })} />
-                <div className="flex gap-2 sm:col-span-2">
-                  <button className="btn-primary py-2" disabled={updateMutation.isPending} onClick={() => updateMutation.mutate({ id: category._id, payload: draft })}>Save</button>
+              <div className="flex flex-wrap gap-3">
+                <input required minLength="2" maxLength="80" className="input-field min-w-0 flex-1" value={draft.name} onChange={(event) => setEditing({ ...editing, values: { name: event.target.value } })} />
+                <div className="flex gap-2">
+                  <button className="btn-primary py-2" disabled={updateMutation.isPending} onClick={() => updateMutation.mutate({ id: category._id, payload: { name: draft.name } })}>Save</button>
                   <button type="button" className="btn-secondary py-2" onClick={() => setEditing(null)}>Cancel</button>
                 </div>
               </div>

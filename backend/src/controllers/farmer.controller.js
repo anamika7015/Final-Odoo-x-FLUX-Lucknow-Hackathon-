@@ -9,25 +9,36 @@ export const getFarmerProfile = asyncHandler(async (req, res) => {
 
 export const updateFarmerProfile = asyncHandler(async (req, res) => {
   const { name, phone, lat, lng, ...profileData } = req.body;
+  delete profileData.location;
+  if ((lat === undefined) !== (lng === undefined)) {
+    throw new ApiError(400, 'Provide both latitude and longitude');
+  }
   const userUpdate = { profileCompleted: true, roleSelected: true };
   if (name !== undefined) userUpdate.name = name;
   if (phone !== undefined) userUpdate.phone = phone;
 
-  const profile = Object.keys(profileData).length || (lat !== undefined && lng !== undefined)
-    ? await FarmerProfile.findOneAndUpdate(
-        { userId: req.user._id },
-        {
-          $set: {
-            ...profileData,
-            ...(lat !== undefined && lng !== undefined
-              ? { location: { type: 'Point', coordinates: [lng, lat] } }
-              : {}),
-            userId: req.user._id,
-          },
-        },
-        { upsert: true, new: true, runValidators: true, setDefaultsOnInsert: true }
-      ).lean()
-    : await FarmerProfile.findOne({ userId: req.user._id }).lean();
+  let profile = await FarmerProfile.findOne({ userId: req.user._id }).lean();
+  if (Object.keys(profileData).length || (lat !== undefined && lng !== undefined)) {
+    const addressKeys = ['village', 'district', 'state', 'pincode'];
+    const addressWasChanged = lat === undefined || lng === undefined
+      ? addressKeys.some((key) => profileData[key] !== undefined && profileData[key] !== profile?.[key])
+      : false;
+    const update = {
+      $set: {
+        ...profileData,
+        ...(lat !== undefined && lng !== undefined
+          ? { location: { type: 'Point', coordinates: [lng, lat] } }
+          : {}),
+        userId: req.user._id,
+      },
+      ...(addressWasChanged ? { $unset: { location: 1 } } : {}),
+    };
+    profile = await FarmerProfile.findOneAndUpdate(
+      { userId: req.user._id },
+      update,
+      { upsert: true, new: true, runValidators: true, setDefaultsOnInsert: true }
+    ).lean();
+  }
   const user = await User.findByIdAndUpdate(
     req.user._id,
     { $set: userUpdate },
@@ -91,6 +102,8 @@ export const getFarmerDashboard = asyncHandler(async (req, res) => {
 
 export const createField = asyncHandler(async (req, res) => {
   const { lat, lng, ...rest } = req.body;
+  delete rest.coordinates;
+  delete rest.coordinatesCaptured;
   const field = await FarmerField.create({
     ...rest,
     farmerId: req.user._id,
@@ -98,6 +111,7 @@ export const createField = asyncHandler(async (req, res) => {
       type: 'Point',
       coordinates: [lng ?? 75.8577, lat ?? 22.7196],
     },
+    coordinatesCaptured: lat !== undefined && lng !== undefined,
   });
   return sendSuccess(res, { statusCode: 201, message: 'Field added successfully', data: field });
 });
@@ -109,9 +123,12 @@ export const listFields = asyncHandler(async (req, res) => {
 
 export const updateField = asyncHandler(async (req, res) => {
   const { lat, lng, ...rest } = req.body;
+  delete rest.coordinates;
+  delete rest.coordinatesCaptured;
   const update = { ...rest };
   if (lat !== undefined && lng !== undefined) {
     update.coordinates = { type: 'Point', coordinates: [lng, lat] };
+    update.coordinatesCaptured = true;
   }
   const field = await FarmerField.findOneAndUpdate(
     { _id: req.params.id, farmerId: req.user._id },

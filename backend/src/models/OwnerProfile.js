@@ -43,6 +43,7 @@ const ownerProfileSchema = new mongoose.Schema(
         type: { type: String, enum: ['Point'], default: 'Point' },
         coordinates: { type: [Number], default: [75.8577, 22.7196] }, // [lng, lat] Indore default
       },
+      locationCaptured: { type: Boolean, default: false },
       serviceRadiusKm: { type: Number, min: 1, max: 500, default: 25 },
     },
     taxDetails: {

@@ -11,7 +11,7 @@ export async function expireUnpaidBookingHolds() {
   const expired = await Booking.find({
     bookingStatus: BOOKING_STATUS.PENDING_PAYMENT,
     holdExpiresAt: { $lte: now },
-  }).select('_id equipmentUnitId bookingNumber farmerId couponId couponUsageStatus');
+  }).select('_id equipmentId ownerId equipmentUnitId bookingNumber farmerId couponId couponUsageStatus');
 
   for (const booking of expired) {
     booking.bookingStatus = BOOKING_STATUS.EXPIRED;
@@ -68,77 +68,80 @@ export async function completeExpiredMaintenance() {
   return records.length;
 }
 
-export async function processReturnRemindersAndOverdue() {
-  const now = new Date();
+const indiaDateKey = (date) => new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'Asia/Kolkata',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+}).format(date);
+
+export function returnReminderIdempotencyKey(bookingId, date) {
+  return `return-daily-${bookingId}-${indiaDateKey(date)}`;
+}
+
+const formatIndiaDateTime = (date) => new Intl.DateTimeFormat('en-IN', {
+  timeZone: 'Asia/Kolkata',
+  dateStyle: 'medium',
+  timeStyle: 'short',
+}).format(date);
+
+export async function processReturnRemindersAndOverdue(now = new Date()) {
   const activeBookings = await Booking.find({
     bookingStatus: {
-      $in: [BOOKING_STATUS.CONFIRMED, BOOKING_STATUS.IN_PROGRESS, BOOKING_STATUS.RETURN_PENDING, BOOKING_STATUS.OVERDUE],
+      $in: [
+        BOOKING_STATUS.CONFIRMED,
+        BOOKING_STATUS.READY,
+        BOOKING_STATUS.ON_THE_WAY,
+        BOOKING_STATUS.IN_PROGRESS,
+        BOOKING_STATUS.RETURN_PENDING,
+        BOOKING_STATUS.OVERDUE,
+      ],
     },
   }).populate('equipmentId', 'name');
 
   for (const booking of activeBookings) {
-    const due = new Date(booking.returnDueAt);
-    const start = new Date(booking.startDate);
-    const totalDurationHours = (due - start) / (1000 * 60 * 60);
+    if (new Date(booking.startDate) > now) continue;
+    const due = new Date(booking.returnDueAt || booking.endDate);
     const remainingMs = due - now;
-    const remainingMinutes = remainingMs / (1000 * 60);
-    const remainingHours = remainingMs / (1000 * 60 * 60);
     const equipName = booking.equipmentId?.name || 'Equipment';
+    const rentalInProgress = [
+      BOOKING_STATUS.ON_THE_WAY,
+      BOOKING_STATUS.IN_PROGRESS,
+      BOOKING_STATUS.RETURN_PENDING,
+      BOOKING_STATUS.OVERDUE,
+    ].includes(booking.bookingStatus);
+    if (remainingMs <= 0 && !rentalInProgress) continue;
 
-    // 24h reminder (only if rental duration >= 24h)
-    if (totalDurationHours >= 24 && remainingHours <= 24 && remainingHours > 1) {
-      await createNotification({
-        userId: booking.farmerId,
-        title: `Return Reminder: ${equipName}`,
-        message: `Your rental (${booking.bookingNumber}) for ${equipName} is due within 24 hours.`,
-        messageHi: HINDI_TEMPLATES.RETURN_REMINDER,
-        type: NOTIFICATION_TYPES.RETURN_REMINDER,
-        relatedBookingId: booking._id,
-        idempotencyKey: `rem-24h-${booking._id}`,
-        alsoEmail: true,
-      });
-    }
-
-    // 1h reminder (multi-day or >= 2h rentals)
-    if (totalDurationHours >= 2 && remainingMinutes <= 60 && remainingMinutes > 0) {
-      await createNotification({
-        userId: booking.farmerId,
-        title: `1 Hour Left: ${equipName}`,
-        message: `Your rental (${booking.bookingNumber}) is due in less than 1 hour. Please prepare for return.`,
-        messageHi: HINDI_TEMPLATES.RETURN_REMINDER,
-        type: NOTIFICATION_TYPES.RETURN_REMINDER,
-        relatedBookingId: booking._id,
-        idempotencyKey: `rem-1h-${booking._id}`,
-        alsoEmail: true,
-      });
-    } else if (totalDurationHours < 2 && remainingMinutes <= env.hourlyReminderMinutes && remainingMinutes > 0) {
-      await createNotification({
-        userId: booking.farmerId,
-        title: `Return Soon: ${equipName}`,
-        message: `Your hourly rental (${booking.bookingNumber}) is due soon.`,
-        messageHi: HINDI_TEMPLATES.RETURN_REMINDER,
-        type: NOTIFICATION_TYPES.RETURN_REMINDER,
-        relatedBookingId: booking._id,
-        idempotencyKey: `rem-hr-${booking._id}`,
-      });
-    }
+    await createNotification({
+      userId: booking.farmerId,
+      title: remainingMs > 0 ? `Return Reminder: ${equipName}` : `Overdue Return Reminder: ${equipName}`,
+      message: remainingMs > 0
+        ? `Reminder: your ${equipName} rental (${booking.bookingNumber}) is due ${formatIndiaDateTime(due)}. Please return it on time.`
+        : `Your ${equipName} rental (${booking.bookingNumber}) is overdue. Please return it as soon as possible.`,
+      messageHi: remainingMs > 0 ? HINDI_TEMPLATES.RETURN_REMINDER : HINDI_TEMPLATES.OVERDUE_ALERT,
+      type: NOTIFICATION_TYPES.RETURN_REMINDER,
+      relatedBookingId: booking._id,
+      idempotencyKey: returnReminderIdempotencyKey(booking._id, now),
+    });
 
     // Mark overdue if past due time
-    if (remainingMs <= 0 && booking.bookingStatus !== BOOKING_STATUS.OVERDUE) {
-      booking.bookingStatus = BOOKING_STATUS.OVERDUE;
-      booking.statusHistory.push({ status: BOOKING_STATUS.OVERDUE, note: 'Marked overdue automatically past due time' });
-      await booking.save();
+    if (remainingMs <= 0) {
+      if (booking.bookingStatus !== BOOKING_STATUS.OVERDUE) {
+        booking.bookingStatus = BOOKING_STATUS.OVERDUE;
+        booking.statusHistory.push({ status: BOOKING_STATUS.OVERDUE, note: 'Marked overdue automatically past due time' });
+        await booking.save();
+        broadcastAvailabilityUpdate({ equipmentId: booking.equipmentId, ownerId: booking.ownerId, bookingStatus: booking.bookingStatus });
+      }
 
       await Promise.all([
         createNotification({
           userId: booking.farmerId,
           title: `Overdue Rental: ${equipName}`,
-          message: `Rental ${booking.bookingNumber} is overdue. Please return immediately to avoid late fees.`,
+          message: `Rental ${booking.bookingNumber} is overdue. Please return it immediately to avoid late fees.`,
           messageHi: HINDI_TEMPLATES.OVERDUE_ALERT,
           type: NOTIFICATION_TYPES.OVERDUE_ALERT,
           relatedBookingId: booking._id,
-          idempotencyKey: `overdue-farmer-${booking._id}-${now.toISOString().slice(0, 13)}`,
-          alsoEmail: true,
+          idempotencyKey: `overdue-farmer-${booking._id}`,
         }),
         createNotification({
           userId: booking.ownerId,
@@ -146,16 +149,18 @@ export async function processReturnRemindersAndOverdue() {
           message: `Booking ${booking.bookingNumber} has passed its return due time.`,
           type: NOTIFICATION_TYPES.OVERDUE_ALERT,
           relatedBookingId: booking._id,
-          idempotencyKey: `overdue-owner-${booking._id}-${now.toISOString().slice(0, 13)}`,
+          idempotencyKey: `overdue-owner-${booking._id}`,
         }),
       ]);
     }
   }
 }
 
-export function startScheduler() {
-  if (!env.enableCron) return;
-  cron.schedule('*/5 * * * *', async () => {
+let activeSchedulerRun = null;
+
+function runScheduledJobs() {
+  if (activeSchedulerRun) return activeSchedulerRun;
+  activeSchedulerRun = (async () => {
     try {
       await expireUnpaidBookingHolds();
       await expireCoupons();
@@ -163,7 +168,16 @@ export function startScheduler() {
       await processReturnRemindersAndOverdue();
     } catch (err) {
       console.warn('[Cron] Scheduler run error:', err.message);
+    } finally {
+      activeSchedulerRun = null;
     }
-  });
-  console.log('[Cron] Booking hold expiry & return reminder scheduler started (every 5 min)');
+  })();
+  return activeSchedulerRun;
+}
+
+export function startScheduler() {
+  if (!env.enableCron) return;
+  void runScheduledJobs();
+  cron.schedule('*/5 * * * *', runScheduledJobs, { timezone: 'Asia/Kolkata' });
+  console.log('[Cron] Booking hold expiry, maintenance, and daily return reminders started (every 5 min)');
 }

@@ -11,6 +11,19 @@ const statusHistorySchema = new mongoose.Schema(
   { _id: false }
 );
 
+const bookingLocationSchema = new mongoose.Schema(
+  {
+    address: {
+      village: { type: String, default: '' },
+      district: { type: String, default: '' },
+      state: { type: String, default: '' },
+      pincode: { type: String, default: '' },
+    },
+    coordinates: { type: [Number], default: undefined },
+  },
+  { _id: false }
+);
+
 const bookingSchema = new mongoose.Schema(
   {
     bookingNumber: { type: String, required: true, trim: true, uppercase: true },
@@ -26,6 +39,8 @@ const bookingSchema = new mongoose.Schema(
     },
     operatorId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null, index: true },
     fieldId: { type: mongoose.Schema.Types.ObjectId, ref: 'FarmerField', default: null },
+    equipmentLocation: { type: bookingLocationSchema, default: null },
+    deliveryLocation: { type: bookingLocationSchema, default: null },
     startDate: { type: Date, required: true, index: true },
     endDate: { type: Date, required: true, index: true },
     returnDueAt: { type: Date, required: true },

@@ -216,7 +216,11 @@ export function findNextAvailableDate({ units, bookings = [], maintenanceRecords
 export function calculateBillableQuantity({ rentalUnit, startDate, endDate, requestedQuantity }) {
   if (rentalUnit === 'ACRE') return Number(requestedQuantity);
   const durationMs = new Date(endDate).getTime() - new Date(startDate).getTime();
-  const unitMs = rentalUnit === 'DAY' ? 24 * 60 * 60 * 1000 : 60 * 60 * 1000;
+  const unitMs = rentalUnit === 'WEEK'
+    ? 7 * 24 * 60 * 60 * 1000
+    : rentalUnit === 'DAY'
+      ? 24 * 60 * 60 * 1000
+      : 60 * 60 * 1000;
   return Math.ceil(durationMs / unitMs);
 }
 
@@ -229,9 +233,10 @@ export function calculateDepositSettlement({ depositAmount, returnDueAt, actualR
   if (returned > due) {
     lateDurationHours = Number(((returned - due) / (1000 * 60 * 60)).toFixed(2));
     if (lateFeePerUnit > 0) {
-      if (rentalUnit === 'DAY') {
-        const lateDays = Math.ceil(lateDurationHours / 24);
-        lateFee = Math.round(lateDays * lateFeePerUnit);
+      if (rentalUnit === 'DAY' || rentalUnit === 'WEEK') {
+        const lateUnitDays = rentalUnit === 'WEEK' ? 7 : 1;
+        const lateUnits = Math.ceil(lateDurationHours / (24 * lateUnitDays));
+        lateFee = Math.round(lateUnits * lateFeePerUnit);
       } else {
         const lateHours = Math.ceil(lateDurationHours);
         lateFee = Math.round(lateHours * lateFeePerUnit);

@@ -70,13 +70,25 @@ export const upsertOwnerProfile = asyncHandler(async (req, res) => {
     update.businessDetails = { ...toPlainObject(existing?.businessDetails), ...businessDetails };
   }
   if (address) {
-    const { lat, lng, ...addrRest } = address;
+    const { lat, lng } = address;
+    const addrRest = { ...address };
+    delete addrRest.lat;
+    delete addrRest.lng;
+    delete addrRest.location;
+    delete addrRest.locationCaptured;
+    if ((lat === undefined) !== (lng === undefined)) {
+      throw new ApiError(400, 'Provide both latitude and longitude');
+    }
+    const previousAddress = toPlainObject(existing?.address);
+    const addressChanged = ['street', 'village', 'district', 'state', 'pincode'].some(
+      (key) => addrRest[key] !== undefined && addrRest[key] !== previousAddress[key]
+    );
     update.address = {
-      ...toPlainObject(existing?.address),
+      ...previousAddress,
       ...addrRest,
       ...(lat !== undefined && lng !== undefined
-        ? { location: { type: 'Point', coordinates: [lng, lat] } }
-        : {}),
+        ? { location: { type: 'Point', coordinates: [lng, lat] }, locationCaptured: true }
+        : addressChanged ? { locationCaptured: false } : {}),
     };
   }
   if (taxDetails) {
@@ -277,7 +289,29 @@ export const createEquipment = asyncHandler(async (req, res) => {
   }).select('_id').lean();
   if (!category) throw new ApiError(400, 'Select an active equipment category');
 
-  const { lat, lng, ...locRest } = req.body.location;
+  const ownerProfile = await OwnerProfile.findOne({ userId: ownerId }).select('address').lean();
+  const submittedLocation = req.body.location || {};
+  if ((submittedLocation.lat === undefined) !== (submittedLocation.lng === undefined)) {
+    throw new ApiError(400, 'Provide both latitude and longitude');
+  }
+  const profileCoordinates = ownerProfile?.address?.locationCaptured
+    ? ownerProfile.address.location?.coordinates
+    : undefined;
+  const [profileLng, profileLat] = profileCoordinates?.length === 2 ? profileCoordinates : [];
+  const location = {
+    village: submittedLocation.village || ownerProfile?.address?.village || '',
+    district: submittedLocation.district || ownerProfile?.address?.district || '',
+    state: submittedLocation.state || ownerProfile?.address?.state || '',
+    pincode: submittedLocation.pincode || ownerProfile?.address?.pincode || '',
+  };
+  if (!location.district || !location.state) {
+    throw new ApiError(400, 'Add your district and state to your owner profile before listing equipment');
+  }
+  const lat = submittedLocation.lat ?? profileLat;
+  const lng = submittedLocation.lng ?? profileLng;
+  const locationCaptured =
+    (submittedLocation.lat !== undefined && submittedLocation.lng !== undefined) ||
+    profileCoordinates?.length === 2;
   const initialUnits = Number(req.body.initialUnits || 1);
 
   const listing = await EquipmentListing.create({
@@ -293,7 +327,8 @@ export const createEquipment = asyncHandler(async (req, res) => {
     horsepowerOrCapacity: req.body.horsepowerOrCapacity || '',
     pricing: req.body.pricing,
     location: {
-      ...locRest,
+      ...location,
+      locationCaptured,
       geo: { type: 'Point', coordinates: [lng ?? 75.8577, lat ?? 22.7196] },
     },
     serviceAreas: req.body.serviceAreas || [],
@@ -490,10 +525,24 @@ export const updateEquipment = asyncHandler(async (req, res) => {
   Object.assign(listing, fields);
   if (pricing) listing.pricing = { ...listing.pricing.toObject(), ...pricing };
   if (location) {
-    const { lat, lng, ...addressFields } = location;
+    const { lat, lng } = location;
+    const addressFields = { ...location };
+    delete addressFields.lat;
+    delete addressFields.lng;
+    delete addressFields.geo;
+    delete addressFields.locationCaptured;
+    if ((lat === undefined) !== (lng === undefined)) {
+      throw new ApiError(400, 'Provide both latitude and longitude');
+    }
+    const addressChanged = ['village', 'district', 'state', 'pincode'].some(
+      (key) => addressFields[key] !== undefined && addressFields[key] !== listing.location?.[key]
+    );
     listing.location = {
       ...listing.location.toObject(),
       ...addressFields,
+      ...(lat !== undefined && lng !== undefined
+        ? { locationCaptured: true }
+        : addressChanged ? { locationCaptured: false } : {}),
       ...(lat !== undefined && lng !== undefined
         ? { geo: { type: 'Point', coordinates: [lng, lat] } }
         : {}),
@@ -527,11 +576,11 @@ export const listOwnerBookings = asyncHandler(async (req, res) => {
   if (status) filter.bookingStatus = status;
 
   const bookings = await Booking.find(filter)
-    .populate('equipmentId', 'name images pricing')
+    .populate('equipmentId', 'name images pricing location')
     .populate('equipmentUnitId', 'assetCode availabilityStatus')
     .populate('farmerId', 'name phone email')
     .populate('operatorId', 'name phone')
-    .populate('fieldId', 'fieldName village district areaAcres cropType')
+    .populate('fieldId', 'fieldName village district state areaAcres cropType coordinates coordinatesCaptured')
     .sort({ createdAt: -1 })
     .lean();
 
@@ -614,6 +663,7 @@ export const updateOwnerBookingStatus = asyncHandler(async (req, res) => {
     }
     booking.bookingStatus = status;
     booking.statusHistory.push({ status, note, changedBy: req.user._id });
+    if (status === BOOKING_STATUS.RETURNED) booking.actualReturnAt = booking.actualReturnAt || new Date();
 
     if (status === BOOKING_STATUS.COMPLETED || status === BOOKING_STATUS.CANCELLED) {
       await EquipmentUnit.updateOne(
