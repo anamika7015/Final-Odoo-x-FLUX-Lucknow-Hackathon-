@@ -215,6 +215,8 @@ export default function App() {
           <Route path="/admin/owners" element={<ProtectedRoute allowedRoles={['SUPER_ADMIN']}><AdminOwnersPage /></ProtectedRoute>} />
           <Route path="/admin/verifications" element={<Navigate to="/admin/owners" replace />} />
           <Route path="/admin/operators" element={<ProtectedRoute allowedRoles={['SUPER_ADMIN']}><AdminOperatorsView /></ProtectedRoute>} />
+          <Route path="/admin/equipment/new" element={<ProtectedRoute allowedRoles={['SUPER_ADMIN']}><OwnerAddEquipmentPage /></ProtectedRoute>} />
+          <Route path="/admin/equipment/:id/edit" element={<ProtectedRoute allowedRoles={['SUPER_ADMIN']}><OwnerAddEquipmentPage /></ProtectedRoute>} />
           <Route path="/admin/equipment" element={<ProtectedRoute allowedRoles={['SUPER_ADMIN']}><AdminEquipmentPage /></ProtectedRoute>} />
           <Route path="/admin/categories" element={<ProtectedRoute allowedRoles={['SUPER_ADMIN']}><CategoryManagementPage baseUrl="/admin/categories" title="Global Equipment Categories" /></ProtectedRoute>} />
           <Route path="/admin/coupons" element={<ProtectedRoute allowedRoles={['SUPER_ADMIN']}><CouponManagementPage title="Platform Coupon Management" /></ProtectedRoute>} />

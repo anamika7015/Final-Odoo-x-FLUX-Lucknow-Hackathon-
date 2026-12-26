@@ -28,6 +28,7 @@ import {
 } from '../models/index.js';
 import { logAudit } from '../services/audit.service.js';
 import { calculateDepositSettlement, findNextAvailableDate, getMaintenanceInterval } from '../services/booking.service.js';
+import { addEquipmentImages, removeEquipmentImage } from '../services/equipment-image.service.js';
 import {
   CLOUDINARY_FOLDERS,
   deleteFromCloudinary,
@@ -336,7 +337,7 @@ export const createEquipment = asyncHandler(async (req, res) => {
     dieselIncluded: Boolean(req.body.dieselIncluded),
     deliveryAvailable: Boolean(req.body.deliveryAvailable),
     rentalConditions: req.body.rentalConditions || '',
-    status: EQUIPMENT_STATUS.APPROVED,
+    status: req.body.status || EQUIPMENT_STATUS.APPROVED,
   });
 
   // Create physical inventory units
@@ -349,6 +350,7 @@ export const createEquipment = asyncHandler(async (req, res) => {
     currentLocation: listing.location.geo,
   }));
   const createdUnits = await EquipmentUnit.insertMany(unitDocs);
+  broadcastAvailabilityUpdate({ equipmentId: listing._id, ownerId: listing.ownerId });
 
   await logAudit({
     actorId: ownerId,
@@ -370,49 +372,18 @@ export const uploadEquipmentImages = asyncHandler(async (req, res) => {
   const listing = await EquipmentListing.findOne({ _id: req.params.id, ownerId: req.user._id });
   if (!listing) throw new ApiError(404, 'Equipment listing not found');
 
-  const files = req.files || [];
-  if (!files.length) throw new ApiError(400, 'Please select at least one image');
-  if (listing.images.length + files.length > 4) {
-    throw new ApiError(400, `Maximum 4 images allowed. You currently have ${listing.images.length}.`);
-  }
-
-  const uploaded = [];
-  try {
-    for (let i = 0; i < files.length; i++) {
-      const result = await uploadBufferToCloudinary(files[i].buffer, {
-        folder: CLOUDINARY_FOLDERS.EQUIPMENT,
-      });
-      uploaded.push({
-        ...result,
-        isPrimary: listing.images.length === 0 && i === 0,
-        order: listing.images.length + i,
-      });
-    }
-    listing.images.push(...uploaded);
-    await listing.save();
-  } catch (err) {
-    await Promise.all(uploaded.map((img) => deleteFromCloudinary(img.publicId)));
-    throw err;
-  }
-
-  return sendSuccess(res, { message: 'Images uploaded successfully', data: listing.images });
+  const images = await addEquipmentImages(listing, req.files || []);
+  broadcastAvailabilityUpdate({ equipmentId: listing._id, ownerId: listing.ownerId });
+  return sendSuccess(res, { message: 'Images uploaded successfully', data: images });
 });
 
 export const deleteEquipmentImage = asyncHandler(async (req, res) => {
   const listing = await EquipmentListing.findOne({ _id: req.params.id, ownerId: req.user._id });
   if (!listing) throw new ApiError(404, 'Equipment listing not found');
 
-  const img = listing.images.id(req.params.imageId);
-  if (!img) throw new ApiError(404, 'Image not found');
-
-  await deleteFromCloudinary(img.publicId);
-  img.deleteOne();
-  if (listing.images.length > 0 && !listing.images.some((i) => i.isPrimary)) {
-    listing.images[0].isPrimary = true;
-  }
-  await listing.save();
-
-  return sendSuccess(res, { message: 'Image removed', data: listing.images });
+  const images = await removeEquipmentImage(listing, req.params.imageId);
+  broadcastAvailabilityUpdate({ equipmentId: listing._id, ownerId: listing.ownerId });
+  return sendSuccess(res, { message: 'Image removed', data: images });
 });
 
 export const listOwnerEquipment = asyncHandler(async (req, res) => {
@@ -549,6 +520,7 @@ export const updateEquipment = asyncHandler(async (req, res) => {
     };
   }
   await listing.save();
+  broadcastAvailabilityUpdate({ equipmentId: listing._id, ownerId: listing.ownerId });
   return sendSuccess(res, { message: 'Equipment updated', data: listing });
 });
 
@@ -567,6 +539,7 @@ export const deleteEquipment = asyncHandler(async (req, res) => {
   await Promise.all(listing.images.map((img) => deleteFromCloudinary(img.publicId)));
   await EquipmentUnit.deleteMany({ listingId: listing._id });
   await listing.deleteOne();
+  broadcastAvailabilityUpdate({ equipmentId: listing._id, ownerId: listing.ownerId });
   return sendSuccess(res, { message: 'Equipment deleted' });
 });
 

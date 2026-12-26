@@ -50,6 +50,7 @@ export const listPublicEquipment = asyncHandler(async (req, res) => {
     if (!Number.isFinite(latitude) || latitude < -90 || latitude > 90 || !Number.isFinite(longitude) || longitude < -180 || longitude > 180) {
       throw new ApiError(400, 'A valid latitude and longitude are required');
     }
+    filter['location.locationCaptured'] = true;
     filter['location.geo'] = { $geoWithin: { $centerSphere: [[longitude, latitude], radius / 6378.1] } };
   }
 

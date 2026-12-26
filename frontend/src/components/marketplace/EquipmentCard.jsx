@@ -13,6 +13,7 @@ export function EquipmentCard({ item }) {
   const available = item.availability ? item.availability.isAvailable : true;
   const offerPercent = Number(item.pricing?.offerPercent || 0);
   const discountedPrice = Number(item.pricing?.amount || 0) * (1 - offerPercent / 100);
+  const locationParts = [item.location?.village, item.location?.district, item.location?.state].filter(Boolean);
 
   return (
     <div className="card group overflow-hidden flex flex-col hover:shadow-card hover:-translate-y-0.5 transition-all duration-200">
@@ -58,12 +59,17 @@ export function EquipmentCard({ item }) {
           <span className="truncate">{item.ownerBusiness?.businessName || 'Rental Partner'}</span>
         </div>
 
-        <div className="mt-1 flex items-center gap-1.5 text-xs text-[#647067]">
-          <MapPin className="h-3.5 w-3.5 text-[#A66B3F] shrink-0" />
-          <span className="truncate">
-            {[item.location?.village, item.location?.district, item.location?.state].filter(Boolean).join(', ')}
-          </span>
-        </div>
+        {locationParts.length > 0 && (
+          <div className="mt-1 flex items-center gap-1.5 text-xs text-[#647067]">
+            <MapPin className="h-3.5 w-3.5 text-[#A66B3F] shrink-0" />
+            <span className="truncate">{locationParts.join(', ')}</span>
+          </div>
+        )}
+        {(item.brand || item.horsepowerOrCapacity) && (
+          <p className="mt-1 truncate text-xs text-[#647067]">
+            {[item.brand, item.horsepowerOrCapacity].filter(Boolean).join(' • ')}
+          </p>
+        )}
         {item.bookingCount > 0 && (
           <div className="mt-1 flex items-center gap-1.5 text-xs text-[#647067]">
             <TrendingUp className="h-3.5 w-3.5 text-[#287A3D] shrink-0" />
@@ -88,7 +94,7 @@ export function EquipmentCard({ item }) {
           )}
           {item.deliveryAvailable && (
             <span className="badge bg-[#F6EFE8] text-[#A66B3F]">
-              <Truck className="h-3 w-3" /> Delivery
+              <Truck className="h-3 w-3" /> Delivery ({formatCurrency(item.pricing?.deliveryCharge || 0)})
             </span>
           )}
         </div>

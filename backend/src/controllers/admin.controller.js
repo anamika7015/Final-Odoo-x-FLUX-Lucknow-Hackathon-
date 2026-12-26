@@ -34,6 +34,9 @@ import { deleteFromCloudinary } from '../services/cloudinary.service.js';
 import { createNotification } from '../services/notification.service.js';
 import { enrichOperatorAvailability } from '../services/operator.service.js';
 import { findNextAvailableDate, getMaintenanceInterval } from '../services/booking.service.js';
+import { addEquipmentImages, removeEquipmentImage } from '../services/equipment-image.service.js';
+import { broadcastAvailabilityUpdate } from '../services/realtime.service.js';
+import { generateCode } from '../utils/crypto.js';
 import { ApiError, asyncHandler, sendSuccess } from '../utils/api.js';
 
 export const getAdminDashboard = asyncHandler(async (_req, res) => {
@@ -175,6 +178,109 @@ const auditAdminAction = (req, { action, resourceType, resourceId, metadata = {}
     ipAddress: req.ip,
   });
 
+export const createAdminListing = asyncHandler(async (req, res) => {
+  const { ownerId, categoryId, location: submittedLocation = {}, pricing, initialUnits, ...fields } = req.body;
+  const [owner, ownerProfile, category] = await Promise.all([
+    User.findOne({ _id: ownerId, role: ROLES.OWNER, accountStatus: ACCOUNT_STATUS.ACTIVE }).select('_id').lean(),
+    OwnerProfile.findOne({ userId: ownerId }).select('address').lean(),
+    EquipmentCategory.findOne({ _id: categoryId, isActive: true }).select('_id').lean(),
+  ]);
+  if (!owner) throw new ApiError(400, 'Select an active rental owner');
+  if (!ownerProfile) throw new ApiError(400, 'The selected owner must complete a business profile first');
+  if (!category) throw new ApiError(400, 'Select an active equipment category');
+  if ((submittedLocation.lat === undefined) !== (submittedLocation.lng === undefined)) {
+    throw new ApiError(400, 'Provide both latitude and longitude');
+  }
+
+  const profileAddress = ownerProfile.address || {};
+  const profileCoordinates = profileAddress.locationCaptured
+    ? profileAddress.location?.coordinates
+    : undefined;
+  const [profileLng, profileLat] = profileCoordinates?.length === 2 ? profileCoordinates : [];
+  const location = {
+    village: submittedLocation.village || profileAddress.village || '',
+    district: submittedLocation.district || profileAddress.district || '',
+    state: submittedLocation.state || profileAddress.state || '',
+    pincode: submittedLocation.pincode || profileAddress.pincode || '',
+  };
+  if (!location.district || !location.state) {
+    throw new ApiError(400, 'The selected rental owner must have a district and state in their profile');
+  }
+  const lat = submittedLocation.lat ?? profileLat;
+  const lng = submittedLocation.lng ?? profileLng;
+  const locationCaptured =
+    (submittedLocation.lat !== undefined && submittedLocation.lng !== undefined) ||
+    profileCoordinates?.length === 2;
+  const geo = { type: 'Point', coordinates: [lng ?? 75.8577, lat ?? 22.7196] };
+  const unitCount = Number(initialUnits || 1);
+  let listing;
+  let units;
+  try {
+    listing = await EquipmentListing.create({
+      ownerId,
+      categoryId,
+      equipmentCode: generateCode('EQ'),
+      ...fields,
+      location: { ...location, locationCaptured, geo },
+      pricing,
+      status: fields.status || EQUIPMENT_STATUS.APPROVED,
+    });
+    units = await EquipmentUnit.insertMany(Array.from({ length: unitCount }, (_, index) => ({
+      listingId: listing._id,
+      ownerId,
+      assetCode: `${generateCode('UNIT')}-${index + 1}`,
+      condition: 'EXCELLENT',
+      availabilityStatus: UNIT_AVAILABILITY.AVAILABLE,
+      currentLocation: geo,
+    })));
+  } catch (error) {
+    if (listing) await Promise.all([
+      EquipmentUnit.deleteMany({ listingId: listing._id }),
+      listing.deleteOne(),
+    ]);
+    throw error;
+  }
+
+  await auditAdminAction(req, {
+    action: 'EQUIPMENT_CREATED',
+    resourceType: 'EquipmentListing',
+    resourceId: listing._id,
+    metadata: { ownerId, name: listing.name, initialUnits: unitCount },
+  });
+  broadcastAvailabilityUpdate({ equipmentId: listing._id, ownerId });
+  return sendSuccess(res, {
+    statusCode: 201,
+    message: 'Equipment listing created',
+    data: { listing, units },
+  });
+});
+
+export const getAdminEquipmentById = asyncHandler(async (req, res) => {
+  const listing = await EquipmentListing.findById(req.params.id)
+    .populate('categoryId', 'name slug')
+    .populate('ownerId', 'name email phone')
+    .lean();
+  if (!listing) throw new ApiError(404, 'Equipment listing not found');
+  const units = await EquipmentUnit.find({ listingId: listing._id }).lean();
+  return sendSuccess(res, { message: 'Equipment fetched', data: { listing, units } });
+});
+
+export const uploadAdminEquipmentImages = asyncHandler(async (req, res) => {
+  const listing = await EquipmentListing.findById(req.params.id);
+  if (!listing) throw new ApiError(404, 'Equipment listing not found');
+  const images = await addEquipmentImages(listing, req.files || []);
+  broadcastAvailabilityUpdate({ equipmentId: listing._id, ownerId: listing.ownerId });
+  return sendSuccess(res, { message: 'Images uploaded successfully', data: images });
+});
+
+export const deleteAdminEquipmentImage = asyncHandler(async (req, res) => {
+  const listing = await EquipmentListing.findById(req.params.id);
+  if (!listing) throw new ApiError(404, 'Equipment listing not found');
+  const images = await removeEquipmentImage(listing, req.params.imageId);
+  broadcastAvailabilityUpdate({ equipmentId: listing._id, ownerId: listing.ownerId });
+  return sendSuccess(res, { message: 'Image removed', data: images });
+});
+
 export const updateOwnerAccountStatus = asyncHandler(async (req, res) => {
   const { accountStatus } = req.body;
   if (![ACCOUNT_STATUS.ACTIVE, ACCOUNT_STATUS.SUSPENDED].includes(accountStatus)) {
@@ -235,6 +341,7 @@ export const updateListingVisibility = asyncHandler(async (req, res) => {
   }
   listing.status = action === 'PAUSE' ? EQUIPMENT_STATUS.PAUSED : EQUIPMENT_STATUS.APPROVED;
   await listing.save();
+  broadcastAvailabilityUpdate({ equipmentId: listing._id, ownerId: listing.ownerId });
   await auditAdminAction(req, {
     action: action === 'PAUSE' ? 'LISTING_PAUSED' : 'LISTING_UNPAUSED',
     resourceType: 'EquipmentListing',
@@ -252,6 +359,7 @@ export const deleteAdminListing = asyncHandler(async (req, res) => {
   }
   await deleteListingAssets(listing);
   await deleteListing(listing);
+  broadcastAvailabilityUpdate({ equipmentId: listing._id, ownerId: listing.ownerId });
   await auditAdminAction(req, {
     action: 'LISTING_DELETED',
     resourceType: 'EquipmentListing',
@@ -443,6 +551,7 @@ export const approveEquipment = asyncHandler(async (req, res) => {
   listing.approvedBy = req.user._id;
   if (typeof isFeatured === 'boolean') listing.isFeatured = isFeatured;
   await listing.save();
+  broadcastAvailabilityUpdate({ equipmentId: listing._id, ownerId: listing.ownerId });
 
   await auditAdminAction(req, {
     action: `LISTING_${decision}`,
@@ -489,6 +598,7 @@ export const updateAdminListing = asyncHandler(async (req, res) => {
   }
   if (status) listing.status = status;
   await listing.save();
+  broadcastAvailabilityUpdate({ equipmentId: listing._id, ownerId: listing.ownerId });
 
   await auditAdminAction(req, {
     action: 'LISTING_UPDATED',

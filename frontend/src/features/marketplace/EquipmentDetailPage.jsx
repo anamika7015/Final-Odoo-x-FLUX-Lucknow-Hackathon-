@@ -56,8 +56,8 @@ export function EquipmentDetailPage() {
   const { user } = useSelector((state) => state.auth);
   const [selectedImage, setSelectedImage] = useState(0);
 
-  const defaultStart = new Date(Date.now() + 2 * 60 * 60 * 1000).toISOString().slice(0, 16);
-  const defaultEnd = new Date(Date.now() + 6 * 60 * 60 * 1000).toISOString().slice(0, 16);
+  const defaultStart = formatDateTimeLocal(new Date(Date.now() + 2 * 60 * 60 * 1000));
+  const defaultEnd = formatDateTimeLocal(new Date(Date.now() + 6 * 60 * 60 * 1000));
 
   const [startDate, setStartDate] = useState(defaultStart);
   const [endDate, setEndDate] = useState(defaultEnd);

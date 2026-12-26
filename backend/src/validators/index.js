@@ -180,6 +180,7 @@ export const equipmentCreateSchema = z.object({
   deliveryAvailable: z.boolean().optional(),
   rentalConditions: z.string().max(1000).optional(),
   initialUnits: z.coerce.number().int().min(1).max(25).optional(),
+  status: z.enum([EQUIPMENT_STATUS.APPROVED, EQUIPMENT_STATUS.PAUSED]).optional(),
 });
 
 export const equipmentUpdateSchema = z.object({
@@ -199,6 +200,10 @@ export const equipmentUpdateSchema = z.object({
   deliveryAvailable: z.boolean().optional(),
   rentalConditions: z.string().max(1000).optional(),
   status: z.enum([EQUIPMENT_STATUS.APPROVED, EQUIPMENT_STATUS.PAUSED]).optional(),
+});
+
+export const adminEquipmentCreateSchema = equipmentCreateSchema.extend({
+  ownerId: z.string().regex(/^[a-f\d]{24}$/i, 'Invalid owner ID'),
 });
 
 export const equipmentCategoryCreateSchema = z.object({

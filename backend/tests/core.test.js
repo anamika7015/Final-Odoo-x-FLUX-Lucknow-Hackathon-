@@ -16,7 +16,12 @@ import {
 import { assertCouponApplies } from '../src/services/coupon.service.js';
 import { returnReminderIdempotencyKey } from '../src/jobs/scheduler.js';
 import { decryptText, encryptText, maskAccountNumber } from '../src/utils/crypto.js';
-import { farmerProfileSchema, ownerOnboardingSchema } from '../src/validators/index.js';
+import {
+  adminEquipmentCreateSchema,
+  equipmentCreateSchema,
+  farmerProfileSchema,
+  ownerOnboardingSchema,
+} from '../src/validators/index.js';
 
 describe('Dharti Agri Rental — Core Business Logic & Security', () => {
   test('calculates booking pricing accurately with 0% default agri GST', () => {
@@ -58,6 +63,23 @@ describe('Dharti Agri Rental — Core Business Logic & Security', () => {
     expect(pricing.couponDiscount).toBe(100);
     expect(pricing.totalDiscount).toBe(1250);
     expect(pricing.baseAmount).toBe(2750);
+  });
+
+  test('validates minimal equipment creation and offer percentage bounds for owners and admins', () => {
+    const equipment = {
+      categoryId: 'category-id',
+      name: 'Kirloskar Pump',
+      description: 'Water pump suitable for field irrigation.',
+      pricing: { amount: '300', unit: 'HOUR', offerPercent: '20' },
+    };
+    expect(equipmentCreateSchema.parse(equipment).pricing.offerPercent).toBe(20);
+    expect(adminEquipmentCreateSchema.parse({ ...equipment, ownerId: '0123456789abcdef01234567' }).ownerId)
+      .toBe('0123456789abcdef01234567');
+    expect(equipmentCreateSchema.safeParse({
+      ...equipment,
+      pricing: { ...equipment.pricing, offerPercent: 100.1 },
+    }).success).toBe(false);
+    expect(adminEquipmentCreateSchema.safeParse({ ...equipment, ownerId: 'invalid' }).success).toBe(false);
   });
 
   test('restricts coupons by date, usage limit, owner, equipment, and category', () => {

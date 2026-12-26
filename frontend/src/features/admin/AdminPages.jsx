@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
+import { Link } from 'react-router-dom';
 import {
   Ban,
   Building2,
@@ -8,7 +9,7 @@ import {
   ChevronRight,
   CreditCard,
   Eye,
-  Pencil,
+  PlusCircle,
   PauseCircle,
   Phone,
   PlayCircle,
@@ -22,7 +23,7 @@ import { toast } from 'sonner';
 import { api } from '@/services/api';
 import { StatCard } from '@/components/shared/StatCard';
 import { StatusBadge } from '@/components/shared/StatusBadge';
-import { LoadingSkeleton, PageHeader } from '@/components/shared/Feedback';
+import { EmptyState, LoadingSkeleton, PageHeader } from '@/components/shared/Feedback';
 import { formatCurrency, formatDateTime } from '@/lib/utils';
 
 export function AdminDashboard() {
@@ -310,14 +311,9 @@ function OwnerDetail({ detail, onListingVisibility, onDeleteListing }) {
 
 export function AdminEquipmentPage() {
   const queryClient = useQueryClient();
-  const [editing, setEditing] = useState(null);
   const { data: items = [], isLoading } = useQuery({
     queryKey: ['admin-equipment'],
     queryFn: async () => (await api.get('/admin/equipment')).data.data,
-  });
-  const { data: categories = [] } = useQuery({
-    queryKey: ['admin-categories'],
-    queryFn: async () => (await api.get('/admin/categories')).data.data,
   });
 
   const approveMutation = useMutation({
@@ -327,35 +323,24 @@ export function AdminEquipmentPage() {
       queryClient.invalidateQueries({ queryKey: ['admin-equipment'] });
     },
   });
-  const updateMutation = useMutation({
-    mutationFn: ({ id, payload }) => api.patch(`/admin/equipment/${id}`, payload),
-    onSuccess: () => {
-      toast.success('Equipment updated');
-      setEditing(null);
-      queryClient.invalidateQueries({ queryKey: ['admin-equipment'] });
-    },
-    onError: (error) => toast.error(error.response?.data?.message || 'Could not update equipment'),
-  });
-
-  const startEditing = (item) => setEditing({
-    id: item._id,
-    categoryId: item.categoryId?._id || '',
-    name: item.name || '',
-    description: item.description || '',
-    amount: item.pricing?.amount ?? '',
-    unit: item.pricing?.unit || 'HOUR',
-    offerPercent: item.pricing?.offerPercent ?? 0,
-    district: item.location?.district || '',
-    state: item.location?.state || '',
-    status: ['APPROVED', 'PAUSED'].includes(item.status) ? item.status : 'UNCHANGED',
-  });
 
   if (isLoading) return <LoadingSkeleton rows={4} />;
 
   return (
     <div className="space-y-4">
-      <PageHeader title="Equipment Approvals" description="Review listings before they become visible on the public marketplace." />
-      {items.map((eq) => (
+      <PageHeader
+        title="Equipment Management"
+        description="Review, create and edit equipment listings across rental owners."
+        actions={<Link to="/admin/equipment/new" className="btn-primary"><PlusCircle className="h-4 w-4" /> Add Equipment</Link>}
+      />
+      {items.length === 0 ? (
+        <EmptyState
+          icon={Tractor}
+          title="No equipment listings yet"
+          description="Create an equipment listing for an active rental owner."
+          action={<Link to="/admin/equipment/new" className="btn-primary">Add Equipment</Link>}
+        />
+      ) : items.map((eq) => (
         <div key={eq._id} className="card p-4 flex flex-wrap items-center justify-between gap-4">
           <div>
             <div className="flex items-center gap-2">
@@ -364,13 +349,12 @@ export function AdminEquipmentPage() {
               <StatusBadge status={eq.availability?.status || 'UNAVAILABLE'} />
             </div>
             <p className="text-xs text-[#647067]">
-              {eq.categoryId?.name} • Owner: {eq.ownerId?.name} • {formatCurrency(eq.pricing?.amount)}/{eq.pricing?.unit}
+              {eq.categoryId?.name} • Owner: {eq.ownerId?.name} • {formatCurrency(eq.pricing?.amount * (1 - Number(eq.pricing?.offerPercent || 0) / 100))}/{eq.pricing?.unit}
             </p>
+            <p className="mt-1 text-[11px] font-mono text-[#647067]">ID: {eq.equipmentCode || eq._id}</p>
           </div>
           <div className="flex gap-2">
-            <button onClick={() => startEditing(eq)} className="btn-secondary py-1.5 text-xs">
-              <Pencil className="h-3.5 w-3.5" /> Edit
-            </button>
+            <Link to={`/admin/equipment/${eq._id}/edit`} className="btn-secondary py-1.5 text-xs">Edit Equipment</Link>
             <button onClick={() => approveMutation.mutate({ id: eq._id, decision: 'APPROVED' })} className="btn-primary py-1.5 text-xs">
               Approve
             </button>
@@ -380,79 +364,6 @@ export function AdminEquipmentPage() {
           </div>
         </div>
       ))}
-      {editing && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" role="presentation">
-          <form
-            onSubmit={(event) => {
-              event.preventDefault();
-              updateMutation.mutate({
-                id: editing.id,
-                payload: {
-                  categoryId: editing.categoryId,
-                  name: editing.name,
-                  description: editing.description,
-                  pricing: {
-                    amount: Number(editing.amount),
-                    unit: editing.unit,
-                    offerPercent: Number(editing.offerPercent),
-                  },
-                  location: { district: editing.district, state: editing.state },
-                  ...(editing.status !== 'UNCHANGED' ? { status: editing.status } : {}),
-                },
-              });
-            }}
-            className="card max-h-[90vh] w-full max-w-2xl space-y-4 overflow-y-auto p-5"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="admin-equipment-edit-title"
-          >
-            <h2 id="admin-equipment-edit-title" className="text-lg font-bold text-[#17221A]">Edit equipment</h2>
-            <div className="grid gap-3 sm:grid-cols-2">
-              <label className="text-xs text-[#647067]">Equipment name
-                <input required minLength={3} maxLength={140} className="input-field mt-1" value={editing.name} onChange={(event) => setEditing({ ...editing, name: event.target.value })} />
-              </label>
-              <label className="text-xs text-[#647067]">Category
-                <select required className="input-field mt-1" value={editing.categoryId} onChange={(event) => setEditing({ ...editing, categoryId: event.target.value })}>
-                  <option value="">Select category</option>
-                  {categories.filter((category) => category.isActive).map((category) => <option key={category._id} value={category._id}>{category.name}</option>)}
-                </select>
-              </label>
-              <label className="text-xs text-[#647067]">Rental rate
-                <input required type="number" min="0.01" step="0.01" className="input-field mt-1" value={editing.amount} onChange={(event) => setEditing({ ...editing, amount: event.target.value })} />
-              </label>
-              <label className="text-xs text-[#647067]">Pricing unit
-                <select className="input-field mt-1" value={editing.unit} onChange={(event) => setEditing({ ...editing, unit: event.target.value })}>
-                  <option value="HOUR">Per hour</option><option value="DAY">Per day</option><option value="WEEK">Per week</option><option value="ACRE">Per acre</option>
-                </select>
-              </label>
-              <label className="text-xs text-[#647067]">Offer percentage
-                <input type="number" min="0" max="100" step="0.01" className="input-field mt-1" value={editing.offerPercent} onChange={(event) => setEditing({ ...editing, offerPercent: event.target.value })} />
-              </label>
-              <label className="text-xs text-[#647067]">Listing status
-                <select className="input-field mt-1" value={editing.status} onChange={(event) => setEditing({ ...editing, status: event.target.value })}>
-                  {editing.status === 'UNCHANGED' && <option value="UNCHANGED">Keep current status</option>}
-                  <option value="APPROVED">Active</option><option value="PAUSED">Inactive</option>
-                </select>
-              </label>
-              <label className="text-xs text-[#647067]">District
-                <input required minLength={2} maxLength={120} className="input-field mt-1" value={editing.district} onChange={(event) => setEditing({ ...editing, district: event.target.value })} />
-              </label>
-              <label className="text-xs text-[#647067]">State
-                <input required minLength={2} maxLength={120} className="input-field mt-1" value={editing.state} onChange={(event) => setEditing({ ...editing, state: event.target.value })} />
-              </label>
-            </div>
-            <label className="block text-xs text-[#647067]">Description
-              <textarea required minLength={10} maxLength={3000} rows={4} className="input-field mt-1" value={editing.description} onChange={(event) => setEditing({ ...editing, description: event.target.value })} />
-            </label>
-            <div className="flex justify-end gap-2">
-              <button type="button" className="btn-secondary" onClick={() => setEditing(null)}>Cancel</button>
-              <button type="submit" className="btn-primary" disabled={updateMutation.isPending}>
-                {updateMutation.isPending ? 'Saving…' : 'Save changes'}
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
     </div>
   );
 }
