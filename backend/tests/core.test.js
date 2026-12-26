@@ -119,6 +119,20 @@ describe('Dharti Agri Rental — Core Business Logic & Security', () => {
     ).toBe(true);
     expect(ownerOnboardingSchema.safeParse({ phone: '12345' }).success).toBe(false);
   });
+
+  test('does not coerce empty profile coordinates to zero and rejects incomplete coordinate pairs', () => {
+    const farmer = farmerProfileSchema.safeParse({ lat: '', lng: '' });
+    const owner = ownerOnboardingSchema.safeParse({ address: { lat: '', lng: '' } });
+
+    expect(farmer.success).toBe(true);
+    expect(farmer.data.lat).toBeUndefined();
+    expect(farmer.data.lng).toBeUndefined();
+    expect(owner.success).toBe(true);
+    expect(owner.data.address.lat).toBeUndefined();
+    expect(owner.data.address.lng).toBeUndefined();
+    expect(farmerProfileSchema.safeParse({ lat: 22.7 }).success).toBe(false);
+    expect(ownerOnboardingSchema.safeParse({ address: { lat: 22.7 } }).success).toBe(false);
+  });
 });
 
 describe('Dharti Agri Rental — API Smoke & Auth Guards', () => {

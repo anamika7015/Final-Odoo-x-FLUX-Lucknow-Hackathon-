@@ -3,14 +3,15 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { useDispatch } from 'react-redux';
 import { api } from '@/services/api';
-import { PageHeader } from '@/components/shared/Feedback';
+import { LoadingSkeleton, PageHeader } from '@/components/shared/Feedback';
 import { setUser } from '@/app/store';
 
 export function FarmerProfilePage() {
   const queryClient = useQueryClient();
   const dispatch = useDispatch();
   const [fieldErrors, setFieldErrors] = useState({});
-  const { data } = useQuery({
+  const [locating, setLocating] = useState(false);
+  const { data, isLoading, isError, refetch } = useQuery({
     queryKey: ['farmer-profile'],
     queryFn: async () => (await api.get('/farmers/profile')).data.data,
   });
@@ -38,11 +39,18 @@ export function FarmerProfilePage() {
     navigator.geolocation.getCurrentPosition(
       ({ coords }) => {
         setForm((current) => ({ ...current, lat: coords.latitude, lng: coords.longitude }));
+        setLocating(false);
         toast.success('Current location added to your profile');
       },
-      () => toast.error('Could not access location. Check your browser permission and try again.'),
-      { enableHighAccuracy: true, timeout: 10000 }
+      (error) => {
+        setLocating(false);
+        toast.error(error.code === error.PERMISSION_DENIED
+          ? 'Allow location access in your browser and try again.'
+          : 'Could not detect your location. Please try again.');
+      },
+      { enableHighAccuracy: true, timeout: 10000, maximumAge: 60000 }
     );
+    setLocating(true);
   };
 
   useEffect(() => {
@@ -68,28 +76,38 @@ export function FarmerProfilePage() {
     mutationFn: (payload) => api.patch('/farmers/profile', payload),
     onSuccess: (res) => {
       if (res.data?.data?.user) dispatch(setUser(res.data.data.user));
+      queryClient.setQueryData(['farmer-profile'], res.data.data);
       toast.success('Farmer profile saved');
       queryClient.invalidateQueries({ queryKey: ['farmer-profile'] });
     },
     onError: (err) => {
       const errors = err.response?.data?.errors || [];
       setFieldErrors(Object.fromEntries(errors.map((item) => [item.field, item.message])));
-      toast.error(err.response?.data?.message || 'Could not save your profile');
+      toast.error(errors[0]?.message || err.response?.data?.message || 'Could not save your profile');
     },
   });
+
+  if (isLoading) return <LoadingSkeleton rows={5} />;
 
   return (
     <div className="max-w-2xl">
       <PageHeader title="Farmer Profile" description="Keep your mobile number and village address updated for equipment dispatch." />
+      {isError && (
+        <div role="alert" className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">
+          <span>Could not load your profile. Your saved details are not available yet.</span>
+          <button type="button" onClick={() => refetch()} className="font-semibold underline">Try again</button>
+        </div>
+      )}
       <form
         onSubmit={(e) => {
           e.preventDefault();
           setFieldErrors({});
+          const { lat, lng, ...profileFields } = form;
           saveMutation.mutate({
-            ...form,
+            ...profileFields,
             preferredCrops: form.preferredCrops.filter(Boolean),
             totalLandAreaAcres: form.totalLandAreaAcres === '' ? undefined : Number(form.totalLandAreaAcres),
-            ...(form.lat !== '' && form.lng !== '' ? { lat: Number(form.lat), lng: Number(form.lng) } : {}),
+            ...(lat !== '' && lng !== '' ? { lat: Number(lat), lng: Number(lng) } : {}),
           });
         }}
         className="card p-6 space-y-4"
@@ -152,10 +170,12 @@ export function FarmerProfilePage() {
             <span className="text-xs text-[#647067]">
               {form.lat !== '' && form.lng !== '' ? `Location saved (${Number(form.lat).toFixed(4)}, ${Number(form.lng).toFixed(4)})` : 'Add your location to find nearby equipment.'}
             </span>
-            <button type="button" onClick={detectLocation} className="btn-secondary shrink-0">Use Current Location</button>
+            <button type="button" onClick={detectLocation} disabled={locating} className="btn-secondary shrink-0">
+              {locating ? 'Detecting…' : 'Use Current Location'}
+            </button>
           </div>
         </div>
-        <button type="submit" disabled={saveMutation.isPending} className="btn-primary">
+        <button type="submit" disabled={saveMutation.isPending || isError} className="btn-primary">
           {saveMutation.isPending ? 'Saving...' : 'Save Profile'}
         </button>
       </form>

@@ -35,6 +35,8 @@ import { createNotification } from '../services/notification.service.js';
 import { ApiError, asyncHandler, sendSuccess } from '../utils/api.js';
 import { encryptText, generateCode, maskAccountNumber } from '../utils/crypto.js';
 
+const toPlainObject = (value) => value?.toObject?.() || value || {};
+
 export const upsertOwnerProfile = asyncHandler(async (req, res) => {
   const userId = req.user._id;
   const {
@@ -60,12 +62,12 @@ export const upsertOwnerProfile = asyncHandler(async (req, res) => {
   if (termsAccepted !== undefined) update.termsAccepted = termsAccepted;
 
   if (businessDetails) {
-    update.businessDetails = { ...(existing?.businessDetails?.toObject?.() || {}), ...businessDetails };
+    update.businessDetails = { ...toPlainObject(existing?.businessDetails), ...businessDetails };
   }
   if (address) {
     const { lat, lng, ...addrRest } = address;
     update.address = {
-      ...(existing?.address?.toObject?.() || {}),
+      ...toPlainObject(existing?.address),
       ...addrRest,
       ...(lat !== undefined && lng !== undefined
         ? { location: { type: 'Point', coordinates: [lng, lat] } }
@@ -76,7 +78,7 @@ export const upsertOwnerProfile = asyncHandler(async (req, res) => {
     if (taxDetails.gstRegistered && !taxDetails.gstin && !existing?.taxDetails?.gstin) {
       throw new ApiError(400, 'GSTIN is required when GST registered is Yes');
     }
-    update.taxDetails = { ...(existing?.taxDetails?.toObject?.() || {}), ...taxDetails };
+    update.taxDetails = { ...toPlainObject(existing?.taxDetails), ...taxDetails };
   }
   if (payoutDetails) {
     if (payoutDetails.accountNumber) {
@@ -87,7 +89,7 @@ export const upsertOwnerProfile = asyncHandler(async (req, res) => {
         throw new ApiError(400, 'Account numbers do not match');
       }
     }
-    const prevPayout = existing?.encryptedPayoutDetails?.toObject?.() || {};
+    const prevPayout = toPlainObject(existing?.encryptedPayoutDetails);
     update.encryptedPayoutDetails = {
       accountHolderName: payoutDetails.accountHolderName ?? prevPayout.accountHolderName,
       bankName: payoutDetails.bankName ?? prevPayout.bankName,

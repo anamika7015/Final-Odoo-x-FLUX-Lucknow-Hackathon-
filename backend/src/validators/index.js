@@ -10,6 +10,14 @@ import {
 export const indianPhoneRegex = /^(\+91[\-\s]?)?[6-9]\d{9}$/;
 export const gstinRegex = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$/;
 export const ifscRegex = /^[A-Z]{4}0[A-Z0-9]{6}$/;
+const optionalLatitude = z.preprocess(
+  (value) => value === '' ? undefined : value,
+  z.coerce.number().min(-90).max(90).optional()
+);
+const optionalLongitude = z.preprocess(
+  (value) => value === '' ? undefined : value,
+  z.coerce.number().min(-180).max(180).optional()
+);
 
 export const googleAuthSchema = z.object({
   idToken: z.string().min(10, 'Google ID token is required'),
@@ -60,13 +68,16 @@ export const farmerProfileSchema = z.object({
   district: z.string().trim().min(2).max(120).optional(),
   state: z.string().trim().min(2).max(120).optional(),
   pincode: z.string().regex(/^\d{6}$/, 'Pincode must be 6 digits').optional().or(z.literal('')),
-  lat: z.coerce.number().min(-90).max(90).optional(),
-  lng: z.coerce.number().min(-180).max(180).optional(),
+  lat: optionalLatitude,
+  lng: optionalLongitude,
   totalLandAreaAcres: z.union([z.coerce.number().min(0).max(50000), z.literal('')]).optional(),
   preferredCrops: z.array(z.string().trim()).optional(),
   farmDetails: z.string().max(1000).optional(),
   preferredLanguage: z.enum(['en', 'hi']).optional(),
-});
+}).refine(
+  ({ lat, lng }) => (lat === undefined) === (lng === undefined),
+  { message: 'Latitude and longitude must be provided together', path: ['lat'] }
+);
 
 export const farmerFieldSchema = z.object({
   fieldName: z.string().min(2).max(100),
@@ -75,8 +86,8 @@ export const farmerFieldSchema = z.object({
   state: z.string().min(2).max(120),
   areaAcres: z.coerce.number().positive('Area must be greater than 0'),
   cropType: z.string().max(80).optional(),
-  lat: z.coerce.number().min(-90).max(90).optional(),
-  lng: z.coerce.number().min(-180).max(180).optional(),
+  lat: optionalLatitude,
+  lng: optionalLongitude,
   notes: z.string().max(500).optional(),
 });
 
@@ -104,10 +115,14 @@ export const ownerOnboardingSchema = z.object({
       state: z.string().max(120).optional(),
       pincode: z.string().regex(/^\d{6}$/).optional().or(z.literal('')),
       googleMapsLink: z.string().url().optional().or(z.literal('')),
-      lat: z.coerce.number().min(-90).max(90).optional(),
-      lng: z.coerce.number().min(-180).max(180).optional(),
+      lat: optionalLatitude,
+      lng: optionalLongitude,
       serviceRadiusKm: z.coerce.number().min(1).max(500).optional(),
     })
+    .refine(
+      ({ lat, lng }) => (lat === undefined) === (lng === undefined),
+      { message: 'Latitude and longitude must be provided together', path: ['lat'] }
+    )
     .optional(),
   taxDetails: z
     .object({

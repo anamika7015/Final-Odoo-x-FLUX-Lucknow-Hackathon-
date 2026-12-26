@@ -131,7 +131,10 @@ export function OwnerOnboardingPage() {
       setEditing(false);
       toast.success('Profile changes saved');
     },
-    onError: (err) => toast.error(err.response?.data?.message || 'Could not save profile changes'),
+    onError: (err) => {
+      const firstIssue = err.response?.data?.errors?.[0];
+      toast.error(firstIssue ? `${firstIssue.field}: ${firstIssue.message}` : err.response?.data?.message || 'Could not save profile changes');
+    },
   });
 
   const avatarMutation = useMutation({
@@ -173,6 +176,7 @@ export function OwnerOnboardingPage() {
       toast.error('Enter both latitude and longitude, or use your current location');
       return;
     }
+    const { lat, lng, ...addressFields } = form.address;
     const { accountNumber, confirmAccountNumber, ...payoutFields } = form.payoutDetails;
     saveMutation.mutate({
       name: form.name,
@@ -180,10 +184,8 @@ export function OwnerOnboardingPage() {
       alternatePhone: form.alternatePhone,
       businessDetails: form.businessDetails,
       address: {
-        ...form.address,
-        ...(form.address.lat !== '' && form.address.lng !== ''
-          ? { lat: Number(form.address.lat), lng: Number(form.address.lng) }
-          : {}),
+        ...addressFields,
+        ...(lat !== '' && lng !== '' ? { lat: Number(lat), lng: Number(lng) } : {}),
       },
       taxDetails: form.taxDetails,
       payoutDetails: {
@@ -200,7 +202,7 @@ export function OwnerOnboardingPage() {
         title="My Profile"
         description="View and update your personal, business, address and payout information."
         actions={
-          <button type="button" onClick={() => setEditing(true)} className="btn-primary">
+          <button type="button" onClick={() => setEditing(true)} disabled={isError} className="btn-primary disabled:opacity-50">
             <Pencil className="h-4 w-4" /> Edit Profile
           </button>
         }
