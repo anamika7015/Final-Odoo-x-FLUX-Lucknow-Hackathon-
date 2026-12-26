@@ -35,9 +35,30 @@ export const listPublicEquipment = asyncHandler(async (req, res) => {
     if (category.match(/^[0-9a-fA-F]{24}$/)) {
       filter.categoryId = category;
     } else {
-      const cat = await EquipmentCategory.findOne({ slug: category.toLowerCase() }).select('_id').lean();
-      if (cat) filter.categoryId = cat._id;
-      else return sendSuccess(res, { data: [], pagination: buildPagination({ page, limit, total: 0 }) });
+      const categoryAliases = {
+        tractor: ['tractor-rotavator'],
+        rotavator: ['tractor-rotavator'],
+        harvester: ['combine-harvester', 'straw-reaper'],
+        'combine-harvester': ['combine-harvester'],
+        'seed-drill': ['seed-drill'],
+        sprayer: ['battery-sprayer'],
+        'battery-sprayer': ['battery-sprayer'],
+        'water-pump': ['water-pump'],
+        thresher: ['straw-reaper'],
+        'straw-reaper': ['straw-reaper'],
+        cultivator: ['tractor-rotavator', 'small-agricultural-tools'],
+        'power-tiller': ['small-agricultural-tools'],
+        'tractor-trolley': ['tractor-rotavator'],
+        'disc-harrow': ['tractor-rotavator'],
+        'small-agricultural-tools': ['small-agricultural-tools'],
+      };
+      const aliases = categoryAliases[category.toLowerCase()] || [category.toLowerCase()];
+      const cats = await EquipmentCategory.find({ slug: { $in: aliases } }).select('_id').lean();
+      if (cats.length) {
+        filter.categoryId = cats.length === 1 ? cats[0]._id : { $in: cats.map((cat) => cat._id) };
+      } else {
+        return sendSuccess(res, { data: [], pagination: buildPagination({ page, limit, total: 0 }) });
+      }
     }
   }
   if (location) {
@@ -128,6 +149,78 @@ export const listPublicEquipment = asyncHandler(async (req, res) => {
     data: enriched,
     pagination: buildPagination({ page: safePage, limit: safeLimit, total }),
   });
+});
+
+export const getPopularEquipment = asyncHandler(async (_req, res) => {
+  const bookingCounts = await Booking.aggregate([
+    { $match: { equipmentId: { $ne: null } } },
+    { $group: { _id: '$equipmentId', bookingCount: { $sum: 1 } } },
+  ]);
+
+  const bookingCountMap = new Map(bookingCounts.map((row) => [String(row._id), row.bookingCount]));
+  const bookedIds = bookingCounts.map((row) => row._id);
+
+  const items = await EquipmentListing.find({
+    status: EQUIPMENT_STATUS.APPROVED,
+    ...(bookedIds.length ? { _id: { $in: bookedIds } } : {}),
+  })
+    .populate('categoryId', 'name slug')
+    .sort({ isFeatured: -1, createdAt: -1 })
+    .limit(12)
+    .lean();
+
+  if (!items.length) {
+    const featuredFallback = await EquipmentListing.find({ status: EQUIPMENT_STATUS.APPROVED })
+      .populate('categoryId', 'name slug')
+      .sort({ isFeatured: -1, createdAt: -1 })
+      .limit(12)
+      .lean();
+    items.push(...featuredFallback);
+  }
+
+  const ownerIds = [...new Set(items.map((item) => String(item.ownerId)))];
+  const listingIds = items.map((item) => item._id);
+  const [owners, unitCounts] = await Promise.all([
+    OwnerProfile.find({ userId: { $in: ownerIds } })
+      .select('userId businessDetails.businessName verificationStatus')
+      .lean(),
+    EquipmentUnit.aggregate([
+      { $match: { listingId: { $in: listingIds } } },
+      {
+        $group: {
+          _id: '$listingId',
+          totalUnits: { $sum: 1 },
+          availableUnits: {
+            $sum: { $cond: [{ $eq: ['$availabilityStatus', UNIT_AVAILABILITY.AVAILABLE] }, 1, 0] },
+          },
+        },
+      },
+    ]),
+  ]);
+
+  const ownerMap = new Map(owners.map((owner) => [String(owner.userId), owner]));
+  const unitMap = new Map(unitCounts.map((unit) => [String(unit._id), unit]));
+  const enriched = items
+    .map((item) => {
+      const unitStats = unitMap.get(String(item._id)) || { totalUnits: 0, availableUnits: 0 };
+      return {
+        ...item,
+        bookingCount: bookingCountMap.get(String(item._id)) || 0,
+        ownerBusiness: {
+          ownerId: item.ownerId,
+          businessName: ownerMap.get(String(item.ownerId))?.businessDetails?.businessName || 'Verified Rental Partner',
+          verified: ownerMap.get(String(item.ownerId))?.verificationStatus === VERIFICATION_STATUS.APPROVED,
+        },
+        availability: {
+          totalUnits: unitStats.totalUnits,
+          availableUnits: unitStats.availableUnits,
+          isAvailable: unitStats.availableUnits > 0,
+        },
+      };
+    })
+    .sort((a, b) => b.bookingCount - a.bookingCount || Number(b.isFeatured) - Number(a.isFeatured));
+
+  return sendSuccess(res, { message: 'Popular equipment fetched', data: enriched });
 });
 
 export const getFeaturedEquipment = asyncHandler(async (_req, res) => {

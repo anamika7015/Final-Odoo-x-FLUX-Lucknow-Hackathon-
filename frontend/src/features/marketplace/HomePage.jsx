@@ -15,8 +15,15 @@ import {
 import { api } from '@/services/api';
 import { EquipmentCard } from '@/components/marketplace/EquipmentCard';
 import { LoadingSkeleton } from '@/components/shared/Feedback';
+import { HeroBanner } from '@/components/home/HeroBanner';
+import { NearbyEquipment } from '@/components/home/NearbyEquipment';
+import { SeasonalEquipment } from '@/components/home/SeasonalEquipment';
+import { PopularEquipment } from '@/components/home/PopularEquipment';
+import { BrandShowcase } from '@/components/home/BrandShowcase';
+import { FAQSection } from '@/components/home/FAQSection';
+import { BecomeRentalOwner } from '@/components/home/BecomeRentalOwner';
 
-export function HomePage() {
+export function LegacyHomePage() {
   const [search, setSearch] = useState('');
   const [location, setLocation] = useState('');
   const navigate = useNavigate();
@@ -270,6 +277,20 @@ export function HomePage() {
           </div>
         </div>
       </section>
+    </div>
+  );
+}
+
+export function HomePage() {
+  return (
+    <div className="bg-white">
+      <HeroBanner />
+      <NearbyEquipment />
+      <SeasonalEquipment />
+      <PopularEquipment />
+      <BrandShowcase />
+      <FAQSection />
+      <BecomeRentalOwner />
     </div>
   );
 }

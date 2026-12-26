@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { Search, SlidersHorizontal, Tractor } from 'lucide-react';
@@ -20,6 +20,16 @@ export function MarketplacePage() {
     sort: 'newest',
     page: 1,
   });
+
+  useEffect(() => {
+    setFilters((prev) => ({
+      ...prev,
+      search: searchParams.get('search') || '',
+      category: searchParams.get('category') || '',
+      location: searchParams.get('location') || '',
+      page: 1,
+    }));
+  }, [searchParams]);
 
   const { data: categories = [] } = useQuery({
     queryKey: ['categories'],
@@ -77,6 +87,9 @@ export function MarketplacePage() {
             className="input-field"
           >
             <option value="">All Categories</option>
+            {['tractor', 'harvester', 'rotavator', 'cultivator', 'sprayer', 'thresher', 'power-tiller', 'tractor-trolley', 'disc-harrow'].map((alias) => (
+              <option key={alias} value={alias}>{alias.replace(/-/g, ' ').replace(/\b\w/g, (letter) => letter.toUpperCase())}</option>
+            ))}
             {categories.map((cat) => (
               <option key={cat._id} value={cat.slug}>
                 {cat.name}
@@ -160,7 +173,7 @@ export function MarketplacePage() {
           description="Try clearing some filters or searching a different district."
           action={
             <button
-              onClick={() =>
+              onClick={() => {
                 setFilters({
                   search: '',
                   category: '',
@@ -172,8 +185,9 @@ export function MarketplacePage() {
                   deliveryAvailable: false,
                   sort: 'newest',
                   page: 1,
-                })
-              }
+                });
+                setSearchParams({}, { replace: true });
+              }}
               className="btn-secondary"
             >
               Reset Filters

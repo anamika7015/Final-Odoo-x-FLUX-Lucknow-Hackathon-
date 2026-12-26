@@ -2,12 +2,13 @@ import { Link } from 'react-router-dom';
 import { MapPin, ShieldCheck, Truck, UserCheck, ArrowRight } from 'lucide-react';
 import { formatCurrency, unitLabel } from '@/lib/utils';
 import { StatusBadge } from '@/components/shared/StatusBadge';
+import tractorFallback from '@/assets/Tractor.png';
 
 export function EquipmentCard({ item }) {
   const primaryImage =
     item.images?.find((img) => img.isPrimary)?.secureUrl ||
     item.images?.[0]?.secureUrl ||
-    'https://images.unsplash.com/photo-1592982537447-7440770cbfc9?auto=format&fit=crop&w=900&q=80';
+    tractorFallback;
 
   const available = item.availability ? item.availability.isAvailable : true;
 

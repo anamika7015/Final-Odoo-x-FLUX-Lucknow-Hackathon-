@@ -67,7 +67,7 @@ The final stack can be added here based on the repository implementation. A typi
 
 - Frontend: HTML, CSS, JavaScript, React, or another UI framework
 - Backend: Django/Odoo, Node.js, or another server framework
-- Database: PostgreSQL, MySQL, MongoDB, or SQLite
+- Database: MongoDB, or SQLite
 - Authentication: Session-based or token-based authentication
 - Development tools: Git and a package/build manager
 
