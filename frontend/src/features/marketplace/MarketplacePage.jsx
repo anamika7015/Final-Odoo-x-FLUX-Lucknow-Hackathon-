@@ -269,10 +269,7 @@ export function MarketplacePage() {
           title="No matching equipment found"
           description="Try clearing some filters or searching a different district."
           action={
-            <button
-              onClick={resetFilters}
-              className="btn-secondary"
-            >
+            <button type="button" onClick={resetFilters} className="btn-secondary">
               Reset Filters
             </button>
           }
