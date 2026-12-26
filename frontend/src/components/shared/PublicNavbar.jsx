@@ -286,7 +286,7 @@ export function PublicNavbar() {
           ) : (
             <>
               <Link to="/login" className="btn-secondary">Login</Link>
-              <Link to="/login?role=OWNER" className="btn-primary">List Your Equipment</Link>
+              <Link to="/register?role=OWNER" className="btn-primary">List Your Equipment</Link>
             </>
           )}
         </div>
@@ -312,7 +312,7 @@ export function PublicNavbar() {
             ) : (
               <>
                 <Link to="/login" onClick={() => setOpen(false)} className="btn-secondary w-full">Login</Link>
-                <Link to="/login?role=OWNER" onClick={() => setOpen(false)} className="btn-primary w-full">Become a Rental Partner</Link>
+                <Link to="/register?role=OWNER" onClick={() => setOpen(false)} className="btn-primary w-full">Become a Rental Partner</Link>
               </>
             )}
           </div>

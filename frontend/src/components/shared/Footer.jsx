@@ -1,6 +1,6 @@
 import { Link } from 'react-router-dom';
 import { BrandLogo } from '@/components/shared/BrandLogo';
-import { Mail, Phone } from 'lucide-react';
+import { Mail, MapPin, Phone } from 'lucide-react';
 
 export function Footer() {
   return (

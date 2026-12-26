@@ -1,13 +1,16 @@
 import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { Search, SlidersHorizontal, Tractor } from 'lucide-react';
+import { MapPin, Search, SlidersHorizontal, Tractor } from 'lucide-react';
+import { toast } from 'sonner';
 import { api } from '@/services/api';
 import { EquipmentCard } from '@/components/marketplace/EquipmentCard';
 import { EmptyState, LoadingSkeleton } from '@/components/shared/Feedback';
 
 export function MarketplacePage() {
   const [searchParams, setSearchParams] = useSearchParams();
+  const initialLat = searchParams.get('lat') || '';
+  const initialLng = searchParams.get('lng') || '';
   const [filters, setFilters] = useState({
     search: searchParams.get('search') || '',
     category: searchParams.get('category') || '',
@@ -17,8 +20,11 @@ export function MarketplacePage() {
     maxPrice: '',
     operatorIncluded: false,
     deliveryAvailable: false,
-    sort: 'newest',
+    sort: searchParams.get('sort') || 'newest',
     page: 1,
+    lat: initialLat && initialLng ? initialLat : '',
+    lng: initialLat && initialLng ? initialLng : '',
+    radiusKm: Number(searchParams.get('radiusKm')) || 50,
   });
 
   useEffect(() => {
@@ -51,7 +57,7 @@ export function MarketplacePage() {
 
   const updateFilter = (key, value) => {
     setFilters((prev) => ({ ...prev, [key]: value, page: key === 'page' ? value : 1 }));
-    if (key === 'category' || key === 'search' || key === 'location') {
+    if (['category', 'search', 'location', 'sort', 'lat', 'lng', 'radiusKm'].includes(key)) {
       const next = new URLSearchParams(searchParams);
       if (value) next.set(key, value);
       else next.delete(key);
@@ -59,12 +65,68 @@ export function MarketplacePage() {
     }
   };
 
+  const detectNearby = () => {
+    if (!navigator.geolocation) {
+      toast.error('Location is not supported by this browser');
+      return;
+    }
+    navigator.geolocation.getCurrentPosition(
+      ({ coords }) => {
+        setFilters((prev) => ({ ...prev, lat: coords.latitude, lng: coords.longitude, sort: 'distance', page: 1 }));
+        const next = new URLSearchParams(searchParams);
+        next.set('lat', coords.latitude);
+        next.set('lng', coords.longitude);
+        next.set('radiusKm', '50');
+        next.set('sort', 'distance');
+        setSearchParams(next, { replace: true });
+        toast.success('Showing equipment near your current location');
+      },
+      () => toast.error('Could not access location. Check your browser permission and try again.'),
+      { enableHighAccuracy: true, timeout: 10000 }
+    );
+  };
+
+  const clearNearby = () => {
+    setFilters((prev) => ({
+      ...prev,
+      lat: '',
+      lng: '',
+      sort: prev.sort === 'distance' ? 'newest' : prev.sort,
+      page: 1,
+    }));
+    const next = new URLSearchParams(searchParams);
+    next.delete('lat');
+    next.delete('lng');
+    next.delete('radiusKm');
+    if (next.get('sort') === 'distance') next.delete('sort');
+    setSearchParams(next, { replace: true });
+  };
+
+  const resetFilters = () => {
+    setFilters({
+      search: '',
+      category: '',
+      location: '',
+      unit: '',
+      minPrice: '',
+      maxPrice: '',
+      operatorIncluded: false,
+      deliveryAvailable: false,
+      sort: 'newest',
+      page: 1,
+      lat: '',
+      lng: '',
+      radiusKm: 50,
+    });
+    setSearchParams({}, { replace: true });
+  };
+
   return (
     <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
       <div className="mb-6">
         <h1 className="text-3xl font-bold text-[#17221A]">Equipment Marketplace</h1>
         <p className="mt-1 text-sm text-[#647067]">
-          Discover verified agricultural machinery ready for rent near your farm.
+          Browse approved agricultural equipment listings and check availability for your dates and location.
         </p>
       </div>
 
@@ -112,6 +174,8 @@ export function MarketplacePage() {
             <option value="price_asc">Price: Low to High</option>
             <option value="price_desc">Price: High to Low</option>
             <option value="featured">Featured First</option>
+            <option value="popular">Most booked</option>
+            <option value="distance" disabled={!filters.lat || !filters.lng}>Nearest First</option>
           </select>
         </div>
 
@@ -154,6 +218,19 @@ export function MarketplacePage() {
             onChange={(e) => updateFilter('minPrice', e.target.value)}
             className="w-24 rounded-md border border-[#E3E9E1] bg-white px-2.5 py-1.5 text-xs"
           />
+          <button type="button" onClick={detectNearby} className="btn-secondary py-1.5 text-xs">
+            <MapPin className="h-3.5 w-3.5" /> Use Current Location
+          </button>
+          {filters.sort === 'popular' && <span className="text-xs text-[#647067]">Sorted by non-cancelled rental bookings</span>}
+          {filters.lat && filters.lng && (
+            <button
+              type="button"
+              onClick={clearNearby}
+              className="text-[#647067] underline"
+            >
+              Clear nearby filter
+            </button>
+          )}
           <input
             type="number"
             placeholder="Max ₹"
@@ -173,21 +250,7 @@ export function MarketplacePage() {
           description="Try clearing some filters or searching a different district."
           action={
             <button
-              onClick={() => {
-                setFilters({
-                  search: '',
-                  category: '',
-                  location: '',
-                  unit: '',
-                  minPrice: '',
-                  maxPrice: '',
-                  operatorIncluded: false,
-                  deliveryAvailable: false,
-                  sort: 'newest',
-                  page: 1,
-                });
-                setSearchParams({}, { replace: true });
-              }}
+              onClick={resetFilters}
               className="btn-secondary"
             >
               Reset Filters

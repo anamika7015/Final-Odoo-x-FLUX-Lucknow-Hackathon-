@@ -7,7 +7,6 @@ import {
   PAYMENT_STATUS,
   ROLES,
   UNIT_AVAILABILITY,
-  VERIFICATION_STATUS,
 } from '../constants/index.js';
 import {
   Booking,
@@ -36,6 +35,8 @@ import { createNotification } from '../services/notification.service.js';
 import { ApiError, asyncHandler, sendSuccess } from '../utils/api.js';
 import { encryptText, generateCode, maskAccountNumber } from '../utils/crypto.js';
 
+const toPlainObject = (value) => value?.toObject?.() || value || {};
+
 export const upsertOwnerProfile = asyncHandler(async (req, res) => {
   const userId = req.user._id;
   const {
@@ -49,20 +50,11 @@ export const upsertOwnerProfile = asyncHandler(async (req, res) => {
     payoutDetails,
     serviceAreas,
     termsAccepted,
-    submitForVerification,
   } = req.body;
 
-  if (name?.trim() || phone !== undefined) {
-    await User.findByIdAndUpdate(userId, {
-      $set: {
-        ...(name?.trim() ? { name: name.trim() } : {}),
-        ...(phone !== undefined ? { phone } : {}),
-        roleSelected: true,
-      },
-    }, { runValidators: true });
-  }
-
-  let existing = await OwnerProfile.findOne({ userId });
+  let existing = await OwnerProfile.findOne({ userId }).select(
+    '+taxDetails.gstin +taxDetails.pan +encryptedPayoutDetails.accountNumberEncrypted -verificationStatus -rejectionReason -verifiedAt -verifiedBy -submittedAt'
+  );
   const update = {};
   if (alternatePhone !== undefined) update.alternatePhone = alternatePhone;
   if (onboardingStep) update.onboardingStep = onboardingStep;
@@ -70,12 +62,12 @@ export const upsertOwnerProfile = asyncHandler(async (req, res) => {
   if (termsAccepted !== undefined) update.termsAccepted = termsAccepted;
 
   if (businessDetails) {
-    update.businessDetails = { ...(existing?.businessDetails?.toObject?.() || {}), ...businessDetails };
+    update.businessDetails = { ...toPlainObject(existing?.businessDetails), ...businessDetails };
   }
   if (address) {
     const { lat, lng, ...addrRest } = address;
     update.address = {
-      ...(existing?.address?.toObject?.() || {}),
+      ...toPlainObject(existing?.address),
       ...addrRest,
       ...(lat !== undefined && lng !== undefined
         ? { location: { type: 'Point', coordinates: [lng, lat] } }
@@ -86,17 +78,18 @@ export const upsertOwnerProfile = asyncHandler(async (req, res) => {
     if (taxDetails.gstRegistered && !taxDetails.gstin && !existing?.taxDetails?.gstin) {
       throw new ApiError(400, 'GSTIN is required when GST registered is Yes');
     }
-    update.taxDetails = { ...(existing?.taxDetails?.toObject?.() || {}), ...taxDetails };
+    update.taxDetails = { ...toPlainObject(existing?.taxDetails), ...taxDetails };
   }
   if (payoutDetails) {
-    if (
-      payoutDetails.accountNumber &&
-      payoutDetails.confirmAccountNumber &&
-      payoutDetails.accountNumber !== payoutDetails.confirmAccountNumber
-    ) {
-      throw new ApiError(400, 'Account numbers do not match');
+    if (payoutDetails.accountNumber) {
+      if (!payoutDetails.confirmAccountNumber) {
+        throw new ApiError(400, 'Please confirm the new account number');
+      }
+      if (payoutDetails.accountNumber !== payoutDetails.confirmAccountNumber) {
+        throw new ApiError(400, 'Account numbers do not match');
+      }
     }
-    const prevPayout = existing?.encryptedPayoutDetails?.toObject?.() || {};
+    const prevPayout = toPlainObject(existing?.encryptedPayoutDetails);
     update.encryptedPayoutDetails = {
       accountHolderName: payoutDetails.accountHolderName ?? prevPayout.accountHolderName,
       bankName: payoutDetails.bankName ?? prevPayout.bankName,
@@ -108,86 +101,79 @@ export const upsertOwnerProfile = asyncHandler(async (req, res) => {
         : prevPayout.accountNumberMasked,
       ...(payoutDetails.accountNumber
         ? { accountNumberEncrypted: encryptText(payoutDetails.accountNumber) }
-        : {}),
+        : prevPayout.accountNumberEncrypted
+          ? { accountNumberEncrypted: prevPayout.accountNumberEncrypted }
+          : {}),
     };
-  }
-
-  if (submitForVerification) {
-    update.verificationStatus = VERIFICATION_STATUS.PENDING;
-    update.submittedAt = new Date();
-    update.rejectionReason = '';
-    await User.findByIdAndUpdate(userId, { $set: { profileCompleted: true } });
   }
 
   const profile = await OwnerProfile.findOneAndUpdate(
     { userId },
     { $set: { ...update, userId } },
     { upsert: true, new: true, runValidators: true }
-  ).lean();
-  const user = await User.findById(userId).select('name email phone avatar').lean();
-
-  if (submitForVerification) {
-    await createNotification({
-      userId,
-      title: 'Application Submitted for Verification',
-      message: 'Your rental business profile has been submitted. Our admin team will verify it shortly.',
-      type: NOTIFICATION_TYPES.OWNER_SUBMITTED,
-      alsoEmail: true,
-    });
-  }
+  ).select('-verificationStatus -rejectionReason -verifiedAt -verifiedBy -submittedAt').lean();
+  const profileCompleted = Boolean(
+    (name?.trim() || req.user.name) &&
+    profile.businessDetails?.businessName?.trim() &&
+    profile.address?.district?.trim() &&
+    profile.address?.state?.trim()
+  );
+  await User.findByIdAndUpdate(userId, {
+    $set: {
+      ...(name?.trim() ? { name: name.trim() } : {}),
+      ...(phone !== undefined ? { phone } : {}),
+      roleSelected: true,
+      profileCompleted,
+    },
+  }, { runValidators: true });
+  const user = await User.findById(userId)
+    .select('name email phone avatar accountStatus createdAt role roleSelected profileCompleted')
+    .lean();
 
   return sendSuccess(res, {
-    message: submitForVerification ? 'Business profile submitted for verification' : 'Owner profile saved',
+    message: 'Owner profile saved successfully',
     data: { ...profile, user },
+  });
+});
+
+export const uploadOwnerAvatar = asyncHandler(async (req, res) => {
+  if (!req.file) throw new ApiError(400, 'Please select a profile image');
+  const uploaded = await uploadBufferToCloudinary(req.file.buffer, {
+    folder: CLOUDINARY_FOLDERS.AVATARS,
+  });
+  const user = await User.findById(req.user._id).select('+avatarPublicId');
+  if (!user) {
+    await deleteFromCloudinary(uploaded.publicId);
+    throw new ApiError(404, 'User account not found');
+  }
+
+  const previousPublicId = user.avatarPublicId;
+  user.avatar = uploaded.secureUrl;
+  user.avatarPublicId = uploaded.publicId;
+  try {
+    await user.save();
+  } catch (error) {
+    await deleteFromCloudinary(uploaded.publicId);
+    throw error;
+  }
+  if (previousPublicId) await deleteFromCloudinary(previousPublicId);
+
+  return sendSuccess(res, {
+    message: 'Profile image updated',
+    data: { avatar: user.avatar },
   });
 });
 
 export const getOwnerProfile = asyncHandler(async (req, res) => {
   const [profile, user] = await Promise.all([
-    OwnerProfile.findOne({ userId: req.user._id }).lean(),
-    User.findById(req.user._id).select('name email phone avatar').lean(),
+    OwnerProfile.findOne({ userId: req.user._id })
+      .select('+taxDetails.gstin +taxDetails.pan -verificationStatus -rejectionReason -verifiedAt -verifiedBy -submittedAt')
+      .lean(),
+    User.findById(req.user._id)
+      .select('name email phone avatar accountStatus createdAt role roleSelected profileCompleted')
+      .lean(),
   ]);
   return sendSuccess(res, { message: 'Owner profile fetched', data: { ...(profile || {}), user } });
-});
-
-export const getVerificationStatus = asyncHandler(async (req, res) => {
-  const profile = await OwnerProfile.findOne({ userId: req.user._id })
-    .select('verificationStatus rejectionReason submittedAt verifiedAt onboardingStep')
-    .lean();
-  return sendSuccess(res, {
-    message: 'Verification status fetched',
-    data: profile || { verificationStatus: VERIFICATION_STATUS.DRAFT, onboardingStep: 1 },
-  });
-});
-
-export const uploadOwnerDocuments = asyncHandler(async (req, res) => {
-  const files = req.files || {};
-  const profile = await OwnerProfile.findOne({ userId: req.user._id });
-  if (!profile) throw new ApiError(404, 'Complete basic profile before uploading documents');
-
-  const updates = {};
-  for (const fieldName of ['gstCertificate', 'businessRegistration', 'optionalDoc']) {
-    const file = files[fieldName]?.[0];
-    if (!file) continue;
-    const isPdf = file.mimetype === 'application/pdf';
-    const uploaded = await uploadBufferToCloudinary(file.buffer, {
-      folder: CLOUDINARY_FOLDERS.DOCUMENTS,
-      resourceType: isPdf ? 'raw' : 'image',
-      isPrivate: true,
-    });
-    updates[`documents.${fieldName}`] = {
-      ...uploaded,
-      docType: fieldName,
-      uploadedAt: new Date(),
-    };
-  }
-
-  if (Object.keys(updates).length === 0) {
-    throw new ApiError(400, 'No documents uploaded');
-  }
-
-  await OwnerProfile.updateOne({ userId: req.user._id }, { $set: updates });
-  return sendSuccess(res, { message: 'Verification documents uploaded privately' });
 });
 
 export const getOwnerDashboard = asyncHandler(async (req, res) => {
@@ -276,10 +262,6 @@ export const getOwnerDashboard = asyncHandler(async (req, res) => {
 
 export const createEquipment = asyncHandler(async (req, res) => {
   const ownerId = req.user._id;
-  const ownerProfile = await OwnerProfile.findOne({ userId: ownerId }).lean();
-  if (!ownerProfile || ownerProfile.verificationStatus !== VERIFICATION_STATUS.APPROVED) {
-    throw new ApiError(403, 'Your rental owner account must be approved by Super Admin before listing equipment.');
-  }
 
   const category = await EquipmentCategory.findOne({ _id: req.body.categoryId, isActive: true }).select('_id').lean();
   if (!category) throw new ApiError(400, 'Select an active equipment category');
@@ -290,6 +272,7 @@ export const createEquipment = asyncHandler(async (req, res) => {
   const listing = await EquipmentListing.create({
     ownerId,
     categoryId: req.body.categoryId,
+    equipmentCode: generateCode('EQ'),
     name: req.body.name,
     brand: req.body.brand || '',
     model: req.body.model || '',
@@ -307,7 +290,7 @@ export const createEquipment = asyncHandler(async (req, res) => {
     dieselIncluded: Boolean(req.body.dieselIncluded),
     deliveryAvailable: Boolean(req.body.deliveryAvailable),
     rentalConditions: req.body.rentalConditions || '',
-    status: EQUIPMENT_STATUS.PENDING_APPROVAL,
+    status: EQUIPMENT_STATUS.APPROVED,
   });
 
   // Create physical inventory units
@@ -319,7 +302,7 @@ export const createEquipment = asyncHandler(async (req, res) => {
     availabilityStatus: UNIT_AVAILABILITY.AVAILABLE,
     currentLocation: listing.location.geo,
   }));
-  await EquipmentUnit.insertMany(unitDocs);
+  const createdUnits = await EquipmentUnit.insertMany(unitDocs);
 
   await logAudit({
     actorId: ownerId,
@@ -332,8 +315,8 @@ export const createEquipment = asyncHandler(async (req, res) => {
 
   return sendSuccess(res, {
     statusCode: 201,
-    message: 'Equipment created and submitted for admin approval',
-    data: { listing, units: unitDocs },
+    message: 'Equipment listing created',
+    data: { listing, units: createdUnits },
   });
 });
 
@@ -416,12 +399,23 @@ export const getOwnerEquipmentById = asyncHandler(async (req, res) => {
 });
 
 export const updateEquipment = asyncHandler(async (req, res) => {
-  const listing = await EquipmentListing.findOneAndUpdate(
-    { _id: req.params.id, ownerId: req.user._id },
-    { $set: req.body },
-    { new: true, runValidators: true }
-  ).lean();
+  const listing = await EquipmentListing.findOne({ _id: req.params.id, ownerId: req.user._id });
   if (!listing) throw new ApiError(404, 'Equipment listing not found');
+
+  const { location, pricing, ...fields } = req.body;
+  Object.assign(listing, fields);
+  if (pricing) listing.pricing = { ...listing.pricing.toObject(), ...pricing };
+  if (location) {
+    const { lat, lng, ...addressFields } = location;
+    listing.location = {
+      ...listing.location.toObject(),
+      ...addressFields,
+      ...(lat !== undefined && lng !== undefined
+        ? { geo: { type: 'Point', coordinates: [lng, lat] } }
+        : {}),
+    };
+  }
+  await listing.save();
   return sendSuccess(res, { message: 'Equipment updated', data: listing });
 });
 

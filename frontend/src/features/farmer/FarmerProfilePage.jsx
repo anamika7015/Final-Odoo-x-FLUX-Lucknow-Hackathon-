@@ -3,14 +3,15 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { useDispatch } from 'react-redux';
 import { api } from '@/services/api';
-import { PageHeader } from '@/components/shared/Feedback';
+import { LoadingSkeleton, PageHeader } from '@/components/shared/Feedback';
 import { setUser } from '@/app/store';
 
 export function FarmerProfilePage() {
   const queryClient = useQueryClient();
   const dispatch = useDispatch();
   const [fieldErrors, setFieldErrors] = useState({});
-  const { data } = useQuery({
+  const [locating, setLocating] = useState(false);
+  const { data, isLoading, isError, refetch } = useQuery({
     queryKey: ['farmer-profile'],
     queryFn: async () => (await api.get('/farmers/profile')).data.data,
   });
@@ -24,7 +25,33 @@ export function FarmerProfilePage() {
     pincode: '',
     totalLandAreaAcres: '',
     preferredLanguage: 'en',
+    preferredCrops: [],
+    farmDetails: '',
+    lat: '',
+    lng: '',
   });
+
+  const detectLocation = () => {
+    if (!navigator.geolocation) {
+      toast.error('Location is not supported by this browser');
+      return;
+    }
+    navigator.geolocation.getCurrentPosition(
+      ({ coords }) => {
+        setForm((current) => ({ ...current, lat: coords.latitude, lng: coords.longitude }));
+        setLocating(false);
+        toast.success('Current location added to your profile');
+      },
+      (error) => {
+        setLocating(false);
+        toast.error(error.code === error.PERMISSION_DENIED
+          ? 'Allow location access in your browser and try again.'
+          : 'Could not detect your location. Please try again.');
+      },
+      { enableHighAccuracy: true, timeout: 10000, maximumAge: 60000 }
+    );
+    setLocating(true);
+  };
 
   useEffect(() => {
     if (data) {
@@ -37,6 +64,10 @@ export function FarmerProfilePage() {
         pincode: data.profile?.pincode || '',
         totalLandAreaAcres: data.profile?.totalLandAreaAcres || '',
         preferredLanguage: data.profile?.preferredLanguage || 'en',
+        preferredCrops: data.profile?.preferredCrops || [],
+        farmDetails: data.profile?.farmDetails || '',
+        lat: data.profile?.location?.coordinates?.[1] ?? '',
+        lng: data.profile?.location?.coordinates?.[0] ?? '',
       });
     }
   }, [data]);
@@ -45,24 +76,39 @@ export function FarmerProfilePage() {
     mutationFn: (payload) => api.patch('/farmers/profile', payload),
     onSuccess: (res) => {
       if (res.data?.data?.user) dispatch(setUser(res.data.data.user));
+      queryClient.setQueryData(['farmer-profile'], res.data.data);
       toast.success('Farmer profile saved');
       queryClient.invalidateQueries({ queryKey: ['farmer-profile'] });
     },
     onError: (err) => {
       const errors = err.response?.data?.errors || [];
       setFieldErrors(Object.fromEntries(errors.map((item) => [item.field, item.message])));
-      toast.error(err.response?.data?.message || 'Could not save your profile');
+      toast.error(errors[0]?.message || err.response?.data?.message || 'Could not save your profile');
     },
   });
+
+  if (isLoading) return <LoadingSkeleton rows={5} />;
 
   return (
     <div className="max-w-2xl">
       <PageHeader title="Farmer Profile" description="Keep your mobile number and village address updated for equipment dispatch." />
+      {isError && (
+        <div role="alert" className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">
+          <span>Could not load your profile. Your saved details are not available yet.</span>
+          <button type="button" onClick={() => refetch()} className="font-semibold underline">Try again</button>
+        </div>
+      )}
       <form
         onSubmit={(e) => {
           e.preventDefault();
           setFieldErrors({});
-          saveMutation.mutate({ ...form, totalLandAreaAcres: form.totalLandAreaAcres === '' ? undefined : Number(form.totalLandAreaAcres) });
+          const { lat, lng, ...profileFields } = form;
+          saveMutation.mutate({
+            ...profileFields,
+            preferredCrops: form.preferredCrops.filter(Boolean),
+            totalLandAreaAcres: form.totalLandAreaAcres === '' ? undefined : Number(form.totalLandAreaAcres),
+            ...(lat !== '' && lng !== '' ? { lat: Number(lat), lng: Number(lng) } : {}),
+          });
         }}
         className="card p-6 space-y-4"
       >
@@ -107,8 +153,29 @@ export function FarmerProfilePage() {
               <option value="hi">हिंदी (Hindi)</option>
             </select>
           </div>
+          <div className="sm:col-span-2">
+            <label className="text-xs font-semibold text-[#17221A]">Preferred Crops (comma separated)</label>
+            <input
+              value={form.preferredCrops.join(', ')}
+              onChange={(e) => setForm({ ...form, preferredCrops: e.target.value.split(',').map((crop) => crop.trim()) })}
+              placeholder="Wheat, soybean, rice"
+              className="input-field mt-1"
+            />
+          </div>
+          <div className="sm:col-span-2">
+            <label className="text-xs font-semibold text-[#17221A]">Farm Details</label>
+            <textarea value={form.farmDetails} onChange={(e) => setForm({ ...form, farmDetails: e.target.value })} maxLength={1000} className="input-field mt-1" rows={3} />
+          </div>
+          <div className="sm:col-span-2 flex items-center justify-between gap-3 rounded-lg bg-[#F8FAF6] p-3">
+            <span className="text-xs text-[#647067]">
+              {form.lat !== '' && form.lng !== '' ? `Location saved (${Number(form.lat).toFixed(4)}, ${Number(form.lng).toFixed(4)})` : 'Add your location to find nearby equipment.'}
+            </span>
+            <button type="button" onClick={detectLocation} disabled={locating} className="btn-secondary shrink-0">
+              {locating ? 'Detecting…' : 'Use Current Location'}
+            </button>
+          </div>
         </div>
-        <button type="submit" disabled={saveMutation.isPending} className="btn-primary">
+        <button type="submit" disabled={saveMutation.isPending || isError} className="btn-primary">
           {saveMutation.isPending ? 'Saving...' : 'Save Profile'}
         </button>
       </form>

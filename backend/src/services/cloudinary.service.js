@@ -3,6 +3,7 @@ import { ApiError } from '../utils/api.js';
 
 export const CLOUDINARY_FOLDERS = Object.freeze({
   EQUIPMENT: 'dharti-agri-rental/equipment',
+  AVATARS: 'dharti-agri-rental/avatars',
   LOGOS: 'dharti-agri-rental/logos',
   DOCUMENTS: 'dharti-agri-rental/documents',
   COMPLETION: 'dharti-agri-rental/job-completion',

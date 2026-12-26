@@ -19,6 +19,37 @@ import { EquipmentCard } from '@/components/marketplace/EquipmentCard';
 import { LoadingSkeleton } from '@/components/shared/Feedback';
 import { StatusBadge } from '@/components/shared/StatusBadge';
 
+const INDIA_TIME_ZONE = 'Asia/Kolkata';
+
+/** Format a Date as a local datetime-local value using Asia/Kolkata wall-clock time. */
+function formatDateTimeLocal(date) {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: INDIA_TIME_ZONE,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  }).formatToParts(date);
+  const values = Object.fromEntries(parts.map((part) => [part.type, part.value]).filter(([type]) => type !== 'literal'));
+
+  return `${values.year}-${values.month}-${values.day}T${values.hour}:${values.minute}`;
+}
+
+/** Convert a datetime-local wall-clock value into an instant in Asia/Kolkata. */
+function parseDateTimeLocal(value) {
+  if (!value) return null;
+  const parsed = new Date(`${value}:00+05:30`);
+  return Number.isNaN(parsed.getTime()) ? null : parsed;
+}
+
+function addMinutes(value, minutes) {
+  const date = typeof value === 'string' ? parseDateTimeLocal(value) : value;
+  if (!date) return '';
+  return formatDateTimeLocal(new Date(date.getTime() + minutes * 60 * 1000));
+}
+
 export function EquipmentDetailPage() {
   const { id } = useParams();
   const navigate = useNavigate();
@@ -44,6 +75,21 @@ export function EquipmentDetailPage() {
     queryKey: ['farmer-fields'],
     queryFn: async () => (await api.get('/farmers/fields')).data.data,
     enabled: user?.role === 'FARMER',
+  });
+  const validDateRange = Boolean(
+    startDate && endDate && new Date(endDate).getTime() > new Date(startDate).getTime()
+  );
+  const { data: dateAvailability, isLoading: checkingAvailability, isError: availabilityError } = useQuery({
+    queryKey: ['equipment-availability', id, startDate, endDate],
+    queryFn: async () => (
+      await api.get(`/equipment/${id}/availability`, {
+        params: {
+          startDate: new Date(startDate).toISOString(),
+          endDate: new Date(endDate).toISOString(),
+        },
+      })
+    ).data.data,
+    enabled: Boolean(id && validDateRange),
   });
 
   if (isLoading) {
@@ -72,7 +118,15 @@ export function EquipmentDetailPage() {
           },
         ];
 
-  const baseAmount = Number(eq.pricing.amount) * Number(quantity || 1);
+  const durationHours = validDateRange
+    ? (new Date(endDate).getTime() - new Date(startDate).getTime()) / (60 * 60 * 1000)
+    : 0;
+  const billableQuantity = eq.pricing.unit === 'ACRE'
+    ? Number(quantity || 0)
+    : eq.pricing.unit === 'DAY'
+      ? Math.ceil(durationHours / 24)
+      : Math.ceil(durationHours);
+  const baseAmount = Number(eq.pricing.amount) * billableQuantity;
   const deliveryCharge = deliveryRequested && eq.deliveryAvailable ? Number(eq.pricing.deliveryCharge || 0) : 0;
   const securityDeposit = Number(eq.pricing.securityDeposit || 0);
   const estimatedTotal = baseAmount + deliveryCharge + securityDeposit;
@@ -86,6 +140,9 @@ export function EquipmentDetailPage() {
     if (user.role !== 'FARMER') {
       return toast.error('Only Farmer accounts can create equipment bookings');
     }
+    if (dateAvailability?.availableUnitsForPeriod === 0) {
+      return toast.error('This equipment is already booked for those dates. Choose another period.');
+    }
 
     try {
       setSubmitting(true);
@@ -93,7 +150,7 @@ export function EquipmentDetailPage() {
         equipmentId: eq._id,
         startDate: new Date(startDate).toISOString(),
         endDate: new Date(endDate).toISOString(),
-        quantity: Number(quantity),
+        quantity: billableQuantity,
         fieldId: fieldId || null,
         deliveryRequested,
       });
@@ -169,6 +226,9 @@ export function EquipmentDetailPage() {
                   <StatusBadge status={unitSummary?.availableUnits > 0 ? 'AVAILABLE' : 'RESERVED'} />
                 </div>
                 <h1 className="text-2xl font-bold text-[#17221A]">{eq.name}</h1>
+                <p className="mt-1 text-[11px] font-mono text-[#647067]">
+                  Equipment ID: {eq.equipmentCode || eq._id}
+                </p>
                 <p className="mt-1 flex items-center gap-1.5 text-sm text-[#647067]">
                   <MapPin className="h-4 w-4 text-[#A66B3F]" />
                   {[eq.location?.village, eq.location?.district, eq.location?.state].filter(Boolean).join(', ')}
@@ -239,7 +299,7 @@ export function EquipmentDetailPage() {
                   </div>
                   <div>
                     <p className="text-sm font-bold text-[#17221A]">
-                      {owner.businessDetails?.businessName || 'Verified Rental Partner'}
+                      {owner.businessDetails?.businessName || 'Rental Partner'}
                     </p>
                     <p className="text-xs text-[#647067]">
                       Service radius: {owner.address?.serviceRadiusKm || 25} km •{' '}
@@ -260,8 +320,17 @@ export function EquipmentDetailPage() {
               <CalendarCheck className="h-5 w-5 text-[#287A3D]" /> Reserve This Equipment
             </h2>
             <p className="mt-1 text-xs text-[#647067]">
-              {unitSummary?.availableUnits ?? 0} of {unitSummary?.totalUnits ?? 0} physical units currently available
+            {unitSummary?.availableUnits ?? 0} of {unitSummary?.totalUnits ?? 0} physical units currently available
             </p>
+            {checkingAvailability && <p className="mt-1 text-xs text-[#647067]">Checking selected dates…</p>}
+            {dateAvailability && (
+            <p className={`mt-1 text-xs font-medium ${dateAvailability.availableUnitsForPeriod > 0 ? 'text-[#287A3D]' : 'text-red-600'}`}>
+              {dateAvailability.availableUnitsForPeriod > 0
+                ? `${dateAvailability.availableUnitsForPeriod} unit(s) available for these dates`
+                : 'No units available for these dates'}
+            </p>
+            )}
+            {availabilityError && <p className="mt-1 text-xs text-red-600">Could not check the selected dates. Booking will be rechecked when submitted.</p>}
 
             <form onSubmit={handleBookNow} className="mt-5 space-y-4">
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -270,6 +339,7 @@ export function EquipmentDetailPage() {
                   <input
                     type="datetime-local"
                     required
+                    min={new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16)}
                     value={startDate}
                     onChange={(e) => setStartDate(e.target.value)}
                     className="input-field text-xs"
@@ -287,6 +357,7 @@ export function EquipmentDetailPage() {
                 </div>
               </div>
 
+              {eq.pricing.unit === 'ACRE' ? (
               <div>
                 <label className="block text-xs font-semibold text-[#17221A] mb-1">
                   Quantity ({eq.pricing.unit === 'ACRE' ? 'Acres' : eq.pricing.unit === 'DAY' ? 'Days' : 'Hours'})
@@ -301,6 +372,11 @@ export function EquipmentDetailPage() {
                   className="input-field"
                 />
               </div>
+              ) : (
+                <div className="rounded-lg bg-[#F8FAF6] px-3 py-2 text-sm text-[#647067]">
+                  Rental duration: <strong className="text-[#17221A]">{billableQuantity} {eq.pricing.unit === 'DAY' ? 'day(s)' : 'hour(s)'}</strong>
+                </div>
+              )}
 
               {user?.role === 'FARMER' && fields.length > 0 && (
                 <div>
@@ -331,7 +407,7 @@ export function EquipmentDetailPage() {
               <div className="rounded-xl bg-[#F8FAF6] border border-[#E3E9E1] p-4 space-y-2 text-sm">
                 <div className="flex justify-between text-[#647067]">
                   <span>
-                    {formatCurrency(eq.pricing.amount)} × {quantity} {eq.pricing.unit.toLowerCase()}
+                    {formatCurrency(eq.pricing.amount)} × {billableQuantity} {eq.pricing.unit.toLowerCase()}
                   </span>
                   <span className="font-medium text-[#17221A]">{formatCurrency(baseAmount)}</span>
                 </div>
@@ -356,7 +432,7 @@ export function EquipmentDetailPage() {
                 </p>
               </div>
 
-              <button type="submit" disabled={submitting} className="btn-primary w-full py-3">
+              <button type="submit" disabled={submitting || !validDateRange || dateAvailability?.availableUnitsForPeriod === 0} className="btn-primary w-full py-3">
                 {submitting ? 'Creating Hold...' : user ? 'Book Now & Proceed to Payment' : 'Sign In to Book'}
               </button>
 

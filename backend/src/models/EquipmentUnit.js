@@ -25,6 +25,8 @@ const equipmentUnitSchema = new mongoose.Schema(
       coordinates: { type: [Number], default: [75.8577, 22.7196] },
     },
     activeBookingId: { type: mongoose.Schema.Types.ObjectId, ref: 'Booking', default: null },
+    reservationLockToken: { type: String, default: null, select: false },
+    reservationLockUntil: { type: Date, default: null, select: false },
     lastServiceDate: { type: Date },
     nextServiceDate: { type: Date },
     lastLocationUpdatedAt: { type: Date },

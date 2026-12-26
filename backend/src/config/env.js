@@ -69,7 +69,7 @@ export const env = {
     '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
   maxEquipmentImages: Number(process.env.MAX_EQUIPMENT_IMAGES || 4),
   maxImageSizeMb: Number(process.env.MAX_IMAGE_SIZE_MB || 5),
-  bookingHoldMinutes: Number(process.env.BOOKING_HOLD_MINUTES || 15),
+  bookingHoldMinutes: Number(process.env.BOOKING_HOLD_MINUTES || 10),
   hourlyReminderMinutes: Number(process.env.HOURLY_REMINDER_MINUTES || 30),
   enableCron: process.env.ENABLE_CRON !== 'false',
   // Tax is configurable and defaults to 0% per agricultural farming hire rules

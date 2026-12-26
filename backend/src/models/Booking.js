@@ -90,6 +90,7 @@ const bookingSchema = new mongoose.Schema(
 
 bookingSchema.index({ bookingNumber: 1 }, { unique: true });
 bookingSchema.index({ equipmentUnitId: 1, startDate: 1, endDate: 1, bookingStatus: 1 });
+bookingSchema.index({ equipmentId: 1, bookingStatus: 1 });
 bookingSchema.index({ ownerId: 1, bookingStatus: 1, createdAt: -1 });
 bookingSchema.index({ farmerId: 1, createdAt: -1 });
 

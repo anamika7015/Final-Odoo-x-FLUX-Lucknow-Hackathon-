@@ -3,10 +3,15 @@ import { createApp } from '../src/app.js';
 import { hasValidMagicBytes } from '../src/middleware/upload.js';
 import { sanitizeNoSQL } from '../src/middleware/validate.js';
 import {
+  calculateBillableQuantity,
   calculateBookingPricing,
   calculateDepositSettlement,
   isBookingOverlap,
 } from '../src/services/booking.service.js';
+import {
+  POPULAR_RENTAL_BOOKING_STATUSES,
+  rankListingsByBookingCount,
+} from '../src/services/marketplace.service.js';
 import { decryptText, encryptText, maskAccountNumber } from '../src/utils/crypto.js';
 import { farmerProfileSchema, ownerOnboardingSchema } from '../src/validators/index.js';
 
@@ -40,6 +45,46 @@ describe('Dharti Agri Rental — Core Business Logic & Security', () => {
     expect(
       isBookingOverlap('2026-12-27T08:00:00Z', '2026-12-27T10:00:00Z', '2026-12-27T10:00:00Z', '2026-12-27T12:00:00Z')
     ).toBe(false);
+  });
+
+  test('ranks marketplace listings by real rental bookings and excludes incomplete bookings', () => {
+    const ranked = rankListingsByBookingCount(
+      [{ _id: 'listing-a' }, { _id: 'listing-b' }, { _id: 'listing-c' }],
+      [
+        { _id: 'listing-a', bookingCount: 2 },
+        { _id: 'listing-b', bookingCount: 5 },
+      ]
+    );
+
+    expect(ranked.map(({ _id, bookingCount }) => [_id, bookingCount])).toEqual([
+      ['listing-b', 5],
+      ['listing-a', 2],
+      ['listing-c', 0],
+    ]);
+    expect(POPULAR_RENTAL_BOOKING_STATUSES).toContain('COMPLETED');
+    expect(POPULAR_RENTAL_BOOKING_STATUSES).not.toContain('PENDING_PAYMENT');
+    expect(POPULAR_RENTAL_BOOKING_STATUSES).not.toContain('CANCELLED');
+  });
+
+  test('derives hourly and daily rental quantity from the requested dates', () => {
+    expect(calculateBillableQuantity({
+      rentalUnit: 'HOUR',
+      startDate: '2026-12-27T08:00:00Z',
+      endDate: '2026-12-27T10:01:00Z',
+      requestedQuantity: 1,
+    })).toBe(3);
+    expect(calculateBillableQuantity({
+      rentalUnit: 'DAY',
+      startDate: '2026-12-27T08:00:00Z',
+      endDate: '2026-12-28T07:00:00Z',
+      requestedQuantity: 1,
+    })).toBe(1);
+    expect(calculateBillableQuantity({
+      rentalUnit: 'ACRE',
+      startDate: '2026-12-27T08:00:00Z',
+      endDate: '2026-12-27T10:00:00Z',
+      requestedQuantity: 2.5,
+    })).toBe(2.5);
   });
 
   test('calculates return deposit settlement with late fee and verified damage', () => {
@@ -96,6 +141,20 @@ describe('Dharti Agri Rental — Core Business Logic & Security', () => {
       }).success
     ).toBe(true);
     expect(ownerOnboardingSchema.safeParse({ phone: '12345' }).success).toBe(false);
+  });
+
+  test('does not coerce empty profile coordinates to zero and rejects incomplete coordinate pairs', () => {
+    const farmer = farmerProfileSchema.safeParse({ lat: '', lng: '' });
+    const owner = ownerOnboardingSchema.safeParse({ address: { lat: '', lng: '' } });
+
+    expect(farmer.success).toBe(true);
+    expect(farmer.data.lat).toBeUndefined();
+    expect(farmer.data.lng).toBeUndefined();
+    expect(owner.success).toBe(true);
+    expect(owner.data.address.lat).toBeUndefined();
+    expect(owner.data.address.lng).toBeUndefined();
+    expect(farmerProfileSchema.safeParse({ lat: 22.7 }).success).toBe(false);
+    expect(ownerOnboardingSchema.safeParse({ address: { lat: 22.7 } }).success).toBe(false);
   });
 });
 

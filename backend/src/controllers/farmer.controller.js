@@ -8,21 +8,31 @@ export const getFarmerProfile = asyncHandler(async (req, res) => {
 });
 
 export const updateFarmerProfile = asyncHandler(async (req, res) => {
-  const { name, phone, ...profileData } = req.body;
+  const { name, phone, lat, lng, ...profileData } = req.body;
   const userUpdate = { profileCompleted: true, roleSelected: true };
   if (name !== undefined) userUpdate.name = name;
   if (phone !== undefined) userUpdate.phone = phone;
 
-  const [user, profile] = await Promise.all([
-    User.findByIdAndUpdate(req.user._id, { $set: userUpdate }, { new: true, runValidators: true }).lean(),
-    Object.keys(profileData).length
-      ? FarmerProfile.findOneAndUpdate(
-          { userId: req.user._id },
-          { $set: { ...profileData, userId: req.user._id } },
-          { upsert: true, new: true, runValidators: true, setDefaultsOnInsert: true }
-        ).lean()
-      : FarmerProfile.findOne({ userId: req.user._id }).lean(),
-  ]);
+  const profile = Object.keys(profileData).length || (lat !== undefined && lng !== undefined)
+    ? await FarmerProfile.findOneAndUpdate(
+        { userId: req.user._id },
+        {
+          $set: {
+            ...profileData,
+            ...(lat !== undefined && lng !== undefined
+              ? { location: { type: 'Point', coordinates: [lng, lat] } }
+              : {}),
+            userId: req.user._id,
+          },
+        },
+        { upsert: true, new: true, runValidators: true, setDefaultsOnInsert: true }
+      ).lean()
+    : await FarmerProfile.findOne({ userId: req.user._id }).lean();
+  const user = await User.findByIdAndUpdate(
+    req.user._id,
+    { $set: userUpdate },
+    { new: true, runValidators: true }
+  ).lean();
 
   return sendSuccess(res, {
     message: 'Farmer profile saved successfully',

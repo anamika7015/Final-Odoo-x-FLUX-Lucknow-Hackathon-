@@ -163,10 +163,22 @@ export function LoginPage() {
               className="input-field"
             />
           </div>
+          <div className="flex justify-end">
+            <Link to="/forgot-password" className="text-xs font-semibold text-[#287A3D] hover:underline">
+              Forgot password?
+            </Link>
+          </div>
           <button type="submit" disabled={loading} className="btn-primary w-full">
             {loading ? 'Signing in...' : 'Sign In'}
           </button>
         </form>
+
+        <p className="mt-5 text-center text-sm text-[#647067]">
+          New to Dharti?{' '}
+          <Link to={`/register?role=${selectedRole}`} className="font-semibold text-[#287A3D] hover:underline">
+            Create an account
+          </Link>
+        </p>
 
         <div className="mt-5 flex items-center justify-center gap-1.5 text-xs text-[#647067]">
           <ShieldCheck className="h-3.5 w-3.5 text-[#287A3D]" />

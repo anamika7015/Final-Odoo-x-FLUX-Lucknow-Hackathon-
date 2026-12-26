@@ -17,7 +17,6 @@ import {
   Navigation,
   PlusCircle,
   Settings,
-  ShieldCheck,
   Store,
   Tag,
   Tractor,
@@ -58,7 +57,6 @@ const MENUS = {
     { to: '/owner/expenses', label: 'Expenses', icon: Fuel },
     { to: '/owner/earnings', label: 'Earnings', icon: Wallet },
     { to: '/notifications', label: 'Notifications', icon: Bell },
-    { to: '/settings', label: 'Settings', icon: Settings },
   ],
   OPERATOR: [
     { to: '/operator/dashboard', label: 'Dashboard', icon: LayoutDashboard },
@@ -78,7 +76,6 @@ const MENUS = {
     { to: '/admin/categories', label: 'Categories', icon: Tag },
     { to: '/admin/bookings', label: 'Bookings', icon: CalendarCheck },
     { to: '/admin/payments', label: 'Payments', icon: CreditCard },
-    { to: '/admin/verifications', label: 'Verifications', icon: ShieldCheck },
     { to: '/admin/reports', label: 'Reports', icon: BarChart3 },
     { to: '/settings', label: 'Settings', icon: Settings },
   ],
