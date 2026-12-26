@@ -42,8 +42,12 @@ export async function optionalAuthenticate(req, _res, next) {
     const token = extractAccessToken(req);
     if (!token) return next();
     const payload = jwt.verify(token, env.jwtAccessSecret);
-    const user = await User.findById(payload.sub).lean();
-    if (user && user.accountStatus !== ACCOUNT_STATUS.SUSPENDED) {
+    const user = await User.findById(payload.sub).select('+authVersion').lean();
+    if (
+      user &&
+      (payload.authVersion || 0) === (user.authVersion || 0) &&
+      user.accountStatus !== ACCOUNT_STATUS.SUSPENDED
+    ) {
       req.user = user;
     }
   } catch {

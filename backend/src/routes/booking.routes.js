@@ -7,15 +7,16 @@ import {
   requestExtension,
 } from '../controllers/booking.controller.js';
 import { getLatestLocation } from '../controllers/tracking.controller.js';
-import { authenticate } from '../middleware/auth.js';
+import { authenticate, authorize } from '../middleware/auth.js';
 import { validate } from '../middleware/validate.js';
 import { bookingCreateSchema } from '../validators/index.js';
+import { ROLES } from '../constants/index.js';
 
 const router = Router();
 
 router.use(authenticate);
 
-router.post('/', validate(bookingCreateSchema), createBooking);
+router.post('/', authorize(ROLES.FARMER), validate(bookingCreateSchema), createBooking);
 router.get('/my', listMyBookings);
 router.get('/:id', getBookingById);
 router.patch('/:id/cancel', cancelBooking);

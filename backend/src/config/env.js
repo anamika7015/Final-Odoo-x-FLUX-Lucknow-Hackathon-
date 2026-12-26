@@ -3,6 +3,9 @@ import dotenv from 'dotenv';
 dotenv.config();
 
 const isProd = process.env.NODE_ENV === 'production';
+const aiProvider = (process.env.AI_PROVIDER || (process.env.GEMINI_API_KEY ? 'gemini' : '')).toLowerCase();
+const aiApiKey = process.env.GEMINI_API_KEY || process.env.AI_API_KEY || '';
+const aiModel = process.env.AI_MODEL || (aiProvider === 'gemini' ? 'gemini-2.5-flash' : '');
 
 const requiredInProd = [
   'MONGODB_URI',
@@ -17,8 +20,8 @@ export function validateEnv() {
   if (isProd && missing.length > 0) {
     throw new Error(`Missing required production environment variables: ${missing.join(', ')}`);
   }
-  if (process.env.AI_PROVIDER && (!process.env.AI_API_KEY || !process.env.AI_MODEL)) {
-    throw new Error('AI_PROVIDER requires both AI_API_KEY and AI_MODEL');
+  if (aiProvider && (!aiApiKey || !aiModel)) {
+    throw new Error('AI_PROVIDER requires a server-side AI API key and model configuration');
   }
 }
 
@@ -61,9 +64,9 @@ export const env = {
   },
   resendApiKey: process.env.RESEND_API_KEY || '',
   emailFrom: process.env.EMAIL_FROM || process.env.SMTP_FROM || 'Dharti Agri Rental <no-reply@dhartiagrirental.in>',
-  aiProvider: (process.env.AI_PROVIDER || '').toLowerCase(),
-  aiApiKey: process.env.AI_API_KEY || '',
-  aiModel: process.env.AI_MODEL || '',
+  aiProvider,
+  aiApiKey,
+  aiModel,
   dataEncryptionKey:
     process.env.DATA_ENCRYPTION_KEY ||
     '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
