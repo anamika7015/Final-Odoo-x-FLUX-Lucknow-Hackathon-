@@ -19,6 +19,37 @@ import { EquipmentCard } from '@/components/marketplace/EquipmentCard';
 import { LoadingSkeleton } from '@/components/shared/Feedback';
 import { StatusBadge } from '@/components/shared/StatusBadge';
 
+const INDIA_TIME_ZONE = 'Asia/Kolkata';
+
+/** Format a Date as a local datetime-local value using Asia/Kolkata wall-clock time. */
+function formatDateTimeLocal(date) {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: INDIA_TIME_ZONE,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  }).formatToParts(date);
+  const values = Object.fromEntries(parts.map((part) => [part.type, part.value]).filter(([type]) => type !== 'literal'));
+
+  return `${values.year}-${values.month}-${values.day}T${values.hour}:${values.minute}`;
+}
+
+/** Convert a datetime-local wall-clock value into an instant in Asia/Kolkata. */
+function parseDateTimeLocal(value) {
+  if (!value) return null;
+  const parsed = new Date(`${value}:00+05:30`);
+  return Number.isNaN(parsed.getTime()) ? null : parsed;
+}
+
+function addMinutes(value, minutes) {
+  const date = typeof value === 'string' ? parseDateTimeLocal(value) : value;
+  if (!date) return '';
+  return formatDateTimeLocal(new Date(date.getTime() + minutes * 60 * 1000));
+}
+
 export function EquipmentDetailPage() {
   const { id } = useParams();
   const navigate = useNavigate();
