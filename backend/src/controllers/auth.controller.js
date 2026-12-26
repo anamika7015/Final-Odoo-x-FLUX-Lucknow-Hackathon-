@@ -79,6 +79,7 @@ export const googleAuth = asyncHandler(async (req, res) => {
       message: 'Your account has been created successfully. Complete your profile to get started.',
       type: NOTIFICATION_TYPES.REGISTRATION_SUCCESS,
       idempotencyKey: `welcome-${user._id}`,
+      alsoEmail: true,
     });
   } else {
     if (user.accountStatus === ACCOUNT_STATUS.SUSPENDED) {

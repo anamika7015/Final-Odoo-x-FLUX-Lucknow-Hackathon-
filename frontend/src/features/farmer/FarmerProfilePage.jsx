@@ -1,11 +1,15 @@
 import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
+import { useDispatch } from 'react-redux';
 import { api } from '@/services/api';
 import { PageHeader } from '@/components/shared/Feedback';
+import { setUser } from '@/app/store';
 
 export function FarmerProfilePage() {
   const queryClient = useQueryClient();
+  const dispatch = useDispatch();
+  const [fieldErrors, setFieldErrors] = useState({});
   const { data } = useQuery({
     queryKey: ['farmer-profile'],
     queryFn: async () => (await api.get('/farmers/profile')).data.data,
@@ -39,11 +43,16 @@ export function FarmerProfilePage() {
 
   const saveMutation = useMutation({
     mutationFn: (payload) => api.patch('/farmers/profile', payload),
-    onSuccess: () => {
+    onSuccess: (res) => {
+      if (res.data?.data?.user) dispatch(setUser(res.data.data.user));
       toast.success('Farmer profile saved');
       queryClient.invalidateQueries({ queryKey: ['farmer-profile'] });
     },
-    onError: (err) => toast.error(err.response?.data?.message || 'Validation failed'),
+    onError: (err) => {
+      const errors = err.response?.data?.errors || [];
+      setFieldErrors(Object.fromEntries(errors.map((item) => [item.field, item.message])));
+      toast.error(err.response?.data?.message || 'Could not save your profile');
+    },
   });
 
   return (
@@ -52,7 +61,8 @@ export function FarmerProfilePage() {
       <form
         onSubmit={(e) => {
           e.preventDefault();
-          saveMutation.mutate({ ...form, totalLandAreaAcres: Number(form.totalLandAreaAcres || 0) });
+          setFieldErrors({});
+          saveMutation.mutate({ ...form, totalLandAreaAcres: form.totalLandAreaAcres === '' ? undefined : Number(form.totalLandAreaAcres) });
         }}
         className="card p-6 space-y-4"
       >
@@ -60,22 +70,27 @@ export function FarmerProfilePage() {
           <div>
             <label className="text-xs font-semibold text-[#17221A]">Full Name</label>
             <input required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} className="input-field mt-1" />
+            {fieldErrors.name && <p className="mt-1 text-xs text-red-600">{fieldErrors.name}</p>}
           </div>
           <div>
             <label className="text-xs font-semibold text-[#17221A]">Mobile Number (India)</label>
             <input required value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} placeholder="9826012345" className="input-field mt-1" />
+            {fieldErrors.phone && <p className="mt-1 text-xs text-red-600">{fieldErrors.phone}</p>}
           </div>
           <div>
             <label className="text-xs font-semibold text-[#17221A]">Village / City</label>
             <input required value={form.village} onChange={(e) => setForm({ ...form, village: e.target.value })} className="input-field mt-1" />
+            {fieldErrors.village && <p className="mt-1 text-xs text-red-600">{fieldErrors.village}</p>}
           </div>
           <div>
             <label className="text-xs font-semibold text-[#17221A]">District</label>
             <input required value={form.district} onChange={(e) => setForm({ ...form, district: e.target.value })} className="input-field mt-1" />
+            {fieldErrors.district && <p className="mt-1 text-xs text-red-600">{fieldErrors.district}</p>}
           </div>
           <div>
             <label className="text-xs font-semibold text-[#17221A]">State</label>
             <input required value={form.state} onChange={(e) => setForm({ ...form, state: e.target.value })} className="input-field mt-1" />
+            {fieldErrors.state && <p className="mt-1 text-xs text-red-600">{fieldErrors.state}</p>}
           </div>
           <div>
             <label className="text-xs font-semibold text-[#17221A]">Pincode</label>

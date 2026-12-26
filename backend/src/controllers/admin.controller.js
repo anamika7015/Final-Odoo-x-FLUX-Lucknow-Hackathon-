@@ -190,6 +190,8 @@ export const approveEquipment = asyncHandler(async (req, res) => {
         ? `${listing.name} is now live on the Dharti Agri Rental marketplace.`
         : `${listing.name} was rejected. Reason: ${rejectionReason}`,
     type: NOTIFICATION_TYPES.EQUIPMENT_APPROVAL,
+    alsoEmail: true,
+    idempotencyKey: `equipment-decision-${listing._id}-${decision}`,
   });
 
   return sendSuccess(res, { message: `Equipment ${decision.toLowerCase()}`, data: listing });

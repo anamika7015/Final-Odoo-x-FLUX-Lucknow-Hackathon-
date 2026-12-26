@@ -1,5 +1,17 @@
 import { Notification, User } from '../models/index.js';
 import { sendEmail } from './email.service.js';
+import { env } from '../config/env.js';
+
+const escapeHtml = (value = '') =>
+  String(value).replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
+
+function notificationEmail({ name, title, message, messageHi }) {
+  const safeName = escapeHtml(name || 'there');
+  const safeTitle = escapeHtml(title);
+  const safeMessage = escapeHtml(message).replace(/\n/g, '<br/>');
+  const safeHindi = messageHi ? `<p style="color:#647067">${escapeHtml(messageHi)}</p>` : '';
+  return `<div style="font-family:Arial,sans-serif;color:#17221A;max-width:600px;margin:auto;padding:24px"><h2 style="color:#287A3D">Dharti Agri Rental</h2><p>Hello ${safeName},</p><h3>${safeTitle}</h3><p>${safeMessage}</p>${safeHindi}<p><a href="${escapeHtml(env.clientUrl)}" style="display:inline-block;background:#287A3D;color:white;padding:12px 18px;border-radius:6px;text-decoration:none">Open Dharti Agri Rental</a></p><hr style="border-color:#E3E9E1"/><small style="color:#647067">Farm Smarter, Rent Better.</small></div>`;
+}
 
 let ioInstance = null;
 
@@ -52,9 +64,7 @@ export async function createNotification({
           to: user.email,
           subject: `Dharti Agri Rental — ${title}`,
           text: `${message}${messageHi ? `\n\n${messageHi}` : ''}`,
-          html: `<div style="font-family:Arial,sans-serif;color:#17221A"><h2 style="color:#287A3D">${title}</h2><p>${message}</p>${
-            messageHi ? `<p style="color:#647067">${messageHi}</p>` : ''
-          }<hr style="border-color:#E3E9E1"/><small>Dharti Agri Rental — Farm Smarter, Rent Better.</small></div>`,
+          html: notificationEmail({ name: user.name, title, message, messageHi }),
         });
       }
     }

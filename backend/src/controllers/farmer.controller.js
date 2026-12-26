@@ -9,18 +9,19 @@ export const getFarmerProfile = asyncHandler(async (req, res) => {
 
 export const updateFarmerProfile = asyncHandler(async (req, res) => {
   const { name, phone, ...profileData } = req.body;
-
   const userUpdate = { profileCompleted: true, roleSelected: true };
-  if (name) userUpdate.name = name;
-  if (phone) userUpdate.phone = phone;
+  if (name !== undefined) userUpdate.name = name;
+  if (phone !== undefined) userUpdate.phone = phone;
 
   const [user, profile] = await Promise.all([
-    User.findByIdAndUpdate(req.user._id, { $set: userUpdate }, { new: true }).lean(),
-    FarmerProfile.findOneAndUpdate(
-      { userId: req.user._id },
-      { $set: { ...profileData, userId: req.user._id } },
-      { upsert: true, new: true, runValidators: true }
-    ).lean(),
+    User.findByIdAndUpdate(req.user._id, { $set: userUpdate }, { new: true, runValidators: true }).lean(),
+    Object.keys(profileData).length
+      ? FarmerProfile.findOneAndUpdate(
+          { userId: req.user._id },
+          { $set: { ...profileData, userId: req.user._id } },
+          { upsert: true, new: true, runValidators: true, setDefaultsOnInsert: true }
+        ).lean()
+      : FarmerProfile.findOne({ userId: req.user._id }).lean(),
   ]);
 
   return sendSuccess(res, {

@@ -26,13 +26,13 @@ export const selectRoleSchema = z.object({
 });
 
 export const farmerProfileSchema = z.object({
-  name: z.string().min(2).max(120).optional(),
-  phone: z.string().regex(indianPhoneRegex, 'Enter a valid 10-digit Indian mobile number'),
-  village: z.string().min(2).max(120),
-  district: z.string().min(2).max(120),
-  state: z.string().min(2).max(120),
+  name: z.string().trim().min(2).max(120).optional(),
+  phone: z.union([z.string().regex(indianPhoneRegex, 'Enter a valid 10-digit Indian mobile number'), z.literal('')]).optional(),
+  village: z.string().trim().min(2).max(120).optional(),
+  district: z.string().trim().min(2).max(120).optional(),
+  state: z.string().trim().min(2).max(120).optional(),
   pincode: z.string().regex(/^\d{6}$/, 'Pincode must be 6 digits').optional().or(z.literal('')),
-  totalLandAreaAcres: z.coerce.number().min(0).max(50000).optional(),
+  totalLandAreaAcres: z.union([z.coerce.number().min(0).max(50000), z.literal('')]).optional(),
   preferredCrops: z.array(z.string().trim()).optional(),
   farmDetails: z.string().max(1000).optional(),
   preferredLanguage: z.enum(['en', 'hi']).optional(),
@@ -51,18 +51,18 @@ export const farmerFieldSchema = z.object({
 });
 
 export const ownerOnboardingSchema = z.object({
-  name: z.string().min(2).max(120).optional(),
-  phone: z.string().regex(indianPhoneRegex, 'Invalid mobile number').optional(),
+  name: z.string().trim().min(2).max(120).or(z.literal('')).optional(),
+  phone: z.union([z.string().regex(indianPhoneRegex, 'Invalid mobile number'), z.literal('')]).optional(),
   alternatePhone: z.string().regex(indianPhoneRegex, 'Invalid alternate mobile number').optional().or(z.literal('')),
   onboardingStep: z.coerce.number().min(1).max(6).optional(),
   businessDetails: z
     .object({
-      businessName: z.string().min(2).max(150).optional(),
-      legalBusinessName: z.string().max(150).optional(),
+      businessName: z.string().trim().min(2).max(150).or(z.literal('')).optional(),
+      legalBusinessName: z.string().max(150).or(z.literal('')).optional(),
       businessType: z.enum(BUSINESS_TYPES).optional(),
-      description: z.string().max(1500).optional(),
-      category: z.string().max(100).optional(),
-      phone: z.string().max(20).optional(),
+      description: z.string().max(1500).or(z.literal('')).optional(),
+      category: z.string().max(100).or(z.literal('')).optional(),
+      phone: z.string().max(20).or(z.literal('')).optional(),
       email: z.string().email().optional().or(z.literal('')),
     })
     .optional(),

@@ -21,13 +21,34 @@ function getTransporter() {
 }
 
 export async function sendEmail({ to, subject, html, text }) {
-  const client = getTransporter();
-  if (!client || !to) {
+  if (!to) {
     return { sent: false, skipped: true };
   }
+
+  if (env.resendApiKey) {
+    try {
+      const response = await fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${env.resendApiKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ from: env.emailFrom, to: [to], subject, html, text }),
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(result.message || `Resend returned HTTP ${response.status}`);
+      return { sent: true, messageId: result.id };
+    } catch (err) {
+      console.warn('[Email] Resend delivery failed:', err.message);
+      return { sent: false, error: err.message };
+    }
+  }
+
+  const client = getTransporter();
+  if (!client) return { sent: false, skipped: true };
   try {
     const info = await client.sendMail({
-      from: env.smtp.from,
+      from: env.emailFrom,
       to,
       subject,
       text,

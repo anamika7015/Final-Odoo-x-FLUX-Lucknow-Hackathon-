@@ -116,13 +116,26 @@ export const createBooking = asyncHandler(async (req, res) => {
     });
   }
 
-  await createNotification({
-    userId: req.user._id,
-    title: 'Booking Hold Created',
-    message: `Booking ${booking.bookingNumber} created. Please complete payment within ${env.bookingHoldMinutes} minutes to confirm.`,
-    type: NOTIFICATION_TYPES.BOOKING_CREATED,
-    relatedBookingId: booking._id,
-  });
+  await Promise.all([
+    createNotification({
+      userId: req.user._id,
+      title: 'Booking Hold Created',
+      message: `Booking ${booking.bookingNumber} created. Please complete payment within ${env.bookingHoldMinutes} minutes to confirm.`,
+      type: NOTIFICATION_TYPES.BOOKING_CREATED,
+      relatedBookingId: booking._id,
+      alsoEmail: true,
+      idempotencyKey: `booking-created-farmer-${booking._id}`,
+    }),
+    createNotification({
+      userId: listing.ownerId,
+      title: `New Booking Request: ${booking.bookingNumber}`,
+      message: `A farmer submitted a booking request for ${listing.name}. Complete the booking review from your owner dashboard.`,
+      type: NOTIFICATION_TYPES.BOOKING_CREATED,
+      relatedBookingId: booking._id,
+      alsoEmail: true,
+      idempotencyKey: `booking-created-owner-${booking._id}`,
+    }),
+  ]);
 
   return sendSuccess(res, {
     statusCode: 201,
@@ -213,6 +226,7 @@ export const cancelBooking = asyncHandler(async (req, res) => {
     message: `The farmer cancelled booking ${booking.bookingNumber}. Reason: ${booking.cancellationReason}`,
     type: NOTIFICATION_TYPES.SCHEDULE_CHANGE,
     relatedBookingId: booking._id,
+    alsoEmail: true,
   });
 
   return sendSuccess(res, { message: 'Booking cancelled successfully', data: booking });
