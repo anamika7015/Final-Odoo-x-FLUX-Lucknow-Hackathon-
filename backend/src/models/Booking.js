@@ -109,6 +109,8 @@ const bookingSchema = new mongoose.Schema(
       lng: Number,
       accuracy: Number,
       recordedAt: Date,
+      sharedById: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+      sharedByRole: { type: String, enum: ['OWNER', 'OPERATOR'], default: null },
     },
     cancellationReason: { type: String, trim: true },
     notes: { type: String, trim: true, maxlength: 1000 },

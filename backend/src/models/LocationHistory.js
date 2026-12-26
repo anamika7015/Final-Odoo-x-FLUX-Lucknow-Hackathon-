@@ -4,7 +4,9 @@ const locationHistorySchema = new mongoose.Schema(
   {
     bookingId: { type: mongoose.Schema.Types.ObjectId, ref: 'Booking', required: true, index: true },
     equipmentUnitId: { type: mongoose.Schema.Types.ObjectId, ref: 'EquipmentUnit', required: true },
-    operatorId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
+    operatorId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+    sharedById: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+    sharedByRole: { type: String, enum: ['OWNER', 'OPERATOR'], default: 'OPERATOR' },
     location: {
       type: { type: String, enum: ['Point'], default: 'Point' },
       coordinates: { type: [Number], required: true }, // [lng, lat]

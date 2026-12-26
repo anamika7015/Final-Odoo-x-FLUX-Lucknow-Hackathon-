@@ -46,7 +46,7 @@ export const listOperatorJobs = asyncHandler(async (req, res) => {
     .populate('equipmentId', 'name images pricing location')
     .populate('equipmentUnitId', 'assetCode currentEngineHours')
     .populate('farmerId', 'name phone')
-    .populate('fieldId', 'fieldName village district state areaAcres cropType coordinates')
+    .populate('fieldId', 'fieldName village district state areaAcres cropType coordinates coordinatesCaptured')
     .sort({ startDate: -1 })
     .lean();
   return sendSuccess(res, { message: 'Operator jobs fetched', data: jobs });
@@ -57,7 +57,7 @@ export const getOperatorJobById = asyncHandler(async (req, res) => {
     .populate('equipmentId', 'name images pricing location')
     .populate('equipmentUnitId', 'assetCode currentEngineHours')
     .populate('farmerId', 'name phone')
-    .populate('fieldId', 'fieldName village district state areaAcres cropType coordinates')
+    .populate('fieldId', 'fieldName village district state areaAcres cropType coordinates coordinatesCaptured')
     .lean();
   if (!job) throw new ApiError(404, 'Assigned job not found');
   const jobLog = await JobLog.findOne({ bookingId: job._id }).lean();
@@ -75,8 +75,7 @@ export const updateOperatorJobStatus = asyncHandler(async (req, res) => {
 
   booking.bookingStatus = status;
   booking.statusHistory.push({ status, note, changedBy: req.user._id });
-  if (status === BOOKING_STATUS.ON_THE_WAY) booking.trackingActive = true;
-  if ([BOOKING_STATUS.RETURN_PENDING, BOOKING_STATUS.RETURNED, BOOKING_STATUS.COMPLETED].includes(status)) {
+  if ([BOOKING_STATUS.RETURNED, BOOKING_STATUS.COMPLETED, BOOKING_STATUS.CANCELLED].includes(status)) {
     booking.trackingActive = false;
   }
   await booking.save();
@@ -163,7 +162,6 @@ export const submitJobCompletion = asyncHandler(async (req, res) => {
   );
 
   booking.bookingStatus = BOOKING_STATUS.RETURN_PENDING;
-  booking.trackingActive = false;
   booking.statusHistory.push({ status: BOOKING_STATUS.RETURN_PENDING, note: 'Operator submitted job completion', changedBy: req.user._id });
   await booking.save();
   broadcastAvailabilityUpdate({ equipmentId: booking.equipmentId, ownerId: booking.ownerId, bookingStatus: booking.bookingStatus });

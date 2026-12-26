@@ -75,8 +75,8 @@ const indiaDateKey = (date) => new Intl.DateTimeFormat('en-CA', {
   day: '2-digit',
 }).format(date);
 
-export function returnReminderIdempotencyKey(bookingId, date) {
-  return `return-daily-${bookingId}-${indiaDateKey(date)}`;
+export function returnReminderIdempotencyKey(bookingId, date, recipientId = 'shared') {
+  return `return-daily-${bookingId}-${recipientId}-${indiaDateKey(date)}`;
 }
 
 const formatIndiaDateTime = (date) => new Intl.DateTimeFormat('en-IN', {
@@ -104,27 +104,6 @@ export async function processReturnRemindersAndOverdue(now = new Date()) {
     const due = new Date(booking.returnDueAt || booking.endDate);
     const remainingMs = due - now;
     const equipName = booking.equipmentId?.name || 'Equipment';
-    const rentalInProgress = [
-      BOOKING_STATUS.ON_THE_WAY,
-      BOOKING_STATUS.IN_PROGRESS,
-      BOOKING_STATUS.RETURN_PENDING,
-      BOOKING_STATUS.OVERDUE,
-    ].includes(booking.bookingStatus);
-    if (remainingMs <= 0 && !rentalInProgress) continue;
-
-    await createNotification({
-      userId: booking.farmerId,
-      title: remainingMs > 0 ? `Return Reminder: ${equipName}` : `Overdue Return Reminder: ${equipName}`,
-      message: remainingMs > 0
-        ? `Reminder: your ${equipName} rental (${booking.bookingNumber}) is due ${formatIndiaDateTime(due)}. Please return it on time.`
-        : `Your ${equipName} rental (${booking.bookingNumber}) is overdue. Please return it as soon as possible.`,
-      messageHi: remainingMs > 0 ? HINDI_TEMPLATES.RETURN_REMINDER : HINDI_TEMPLATES.OVERDUE_ALERT,
-      type: NOTIFICATION_TYPES.RETURN_REMINDER,
-      relatedBookingId: booking._id,
-      idempotencyKey: returnReminderIdempotencyKey(booking._id, now),
-    });
-
-    // Mark overdue if past due time
     if (remainingMs <= 0) {
       if (booking.bookingStatus !== BOOKING_STATUS.OVERDUE) {
         booking.bookingStatus = BOOKING_STATUS.OVERDUE;
@@ -132,27 +111,26 @@ export async function processReturnRemindersAndOverdue(now = new Date()) {
         await booking.save();
         broadcastAvailabilityUpdate({ equipmentId: booking.equipmentId, ownerId: booking.ownerId, bookingStatus: booking.bookingStatus });
       }
-
-      await Promise.all([
-        createNotification({
-          userId: booking.farmerId,
-          title: `Overdue Rental: ${equipName}`,
-          message: `Rental ${booking.bookingNumber} is overdue. Please return it immediately to avoid late fees.`,
-          messageHi: HINDI_TEMPLATES.OVERDUE_ALERT,
-          type: NOTIFICATION_TYPES.OVERDUE_ALERT,
-          relatedBookingId: booking._id,
-          idempotencyKey: `overdue-farmer-${booking._id}`,
-        }),
-        createNotification({
-          userId: booking.ownerId,
-          title: `Equipment Overdue: ${equipName}`,
-          message: `Booking ${booking.bookingNumber} has passed its return due time.`,
-          type: NOTIFICATION_TYPES.OVERDUE_ALERT,
-          relatedBookingId: booking._id,
-          idempotencyKey: `overdue-owner-${booking._id}`,
-        }),
-      ]);
     }
+
+    const overdue = remainingMs <= 0;
+    const recipients = [
+      { userId: booking.farmerId, role: 'farmer' },
+      { userId: booking.ownerId, role: 'owner' },
+    ];
+    await Promise.all(recipients.map(({ userId, role }) => createNotification({
+      userId,
+      title: overdue ? `Overdue Rental: ${equipName}` : `Return Reminder: ${equipName}`,
+      message: overdue
+        ? `Booking ${booking.bookingNumber} is overdue. Please coordinate the equipment return immediately.`
+        : role === 'farmer'
+          ? `Your ${equipName} rental (${booking.bookingNumber}) is due ${formatIndiaDateTime(due)}. Please return it on time.`
+          : `${equipName} for booking ${booking.bookingNumber} is due back ${formatIndiaDateTime(due)}. Please coordinate the return.`,
+      messageHi: overdue ? HINDI_TEMPLATES.OVERDUE_ALERT : HINDI_TEMPLATES.RETURN_REMINDER,
+      type: overdue ? NOTIFICATION_TYPES.OVERDUE_ALERT : NOTIFICATION_TYPES.RETURN_REMINDER,
+      relatedBookingId: booking._id,
+      idempotencyKey: returnReminderIdempotencyKey(booking._id, now, `${role}-${userId}`),
+    })));
   }
 }
 

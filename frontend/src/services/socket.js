@@ -19,7 +19,6 @@ export function connectSocket(accessToken) {
     auth: { token: accessToken },
     transports: ['websocket', 'polling'],
     reconnection: true,
-    reconnectionAttempts: 5,
   });
 
   return socketInstance;

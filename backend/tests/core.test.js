@@ -15,6 +15,7 @@ import {
 } from '../src/services/marketplace.service.js';
 import { assertCouponApplies } from '../src/services/coupon.service.js';
 import { returnReminderIdempotencyKey } from '../src/jobs/scheduler.js';
+import { isValidLocationPayload } from '../src/services/tracking.service.js';
 import { decryptText, encryptText, maskAccountNumber } from '../src/utils/crypto.js';
 import {
   adminEquipmentCreateSchema,
@@ -178,6 +179,25 @@ describe('Dharti Agri Rental — Core Business Logic & Security', () => {
       .toBe(returnReminderIdempotencyKey('booking-1', new Date('2026-12-27T18:29:00Z')));
     expect(returnReminderIdempotencyKey('booking-1', new Date('2026-12-27T18:29:00Z')))
       .not.toBe(returnReminderIdempotencyKey('booking-1', new Date('2026-12-27T18:30:00Z')));
+    expect(returnReminderIdempotencyKey('booking-1', new Date('2026-12-27T18:29:00Z'), 'farmer-1'))
+      .not.toBe(returnReminderIdempotencyKey('booking-1', new Date('2026-12-27T18:29:00Z'), 'owner-1'));
+  });
+
+  test('validates GPS payload coordinates and sensor values', () => {
+    const valid = {
+      bookingId: '507f1f77bcf86cd799439011',
+      lat: 90,
+      lng: -180,
+      accuracy: 12.5,
+      heading: 360,
+      speed: 0,
+    };
+    expect(isValidLocationPayload(valid)).toBe(true);
+    expect(isValidLocationPayload({ ...valid, lat: 90.1 })).toBe(false);
+    expect(isValidLocationPayload({ ...valid, lng: Number.NaN })).toBe(false);
+    expect(isValidLocationPayload({ ...valid, accuracy: -1 })).toBe(false);
+    expect(isValidLocationPayload({ ...valid, heading: 361 })).toBe(false);
+    expect(isValidLocationPayload({ ...valid, bookingId: 'not-an-id' })).toBe(false);
   });
 
   test('calculates return deposit settlement with late fee and verified damage', () => {
@@ -269,6 +289,13 @@ describe('Dharti Agri Rental — API Smoke & Auth Guards', () => {
   test('GET /api/v1/admin/dashboard rejects unauthenticated access', async () => {
     const res = await request(app).get('/api/v1/admin/dashboard');
     expect(res.status).toBe(401);
+  });
+
+  test('tracking and return endpoints reject unauthenticated access', async () => {
+    const tracking = await request(app).patch('/api/v1/bookings/507f1f77bcf86cd799439011/tracking');
+    const returnConfirmation = await request(app).patch('/api/v1/bookings/507f1f77bcf86cd799439011/return');
+    expect(tracking.status).toBe(401);
+    expect(returnConfirmation.status).toBe(401);
   });
 
   test('GET /api/v1/unknown-route returns 404 JSON', async () => {

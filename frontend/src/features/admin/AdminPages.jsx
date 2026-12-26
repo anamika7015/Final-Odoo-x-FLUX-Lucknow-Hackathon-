@@ -415,6 +415,7 @@ export function AdminBookingsView() {
         { label: 'Farmer', render: (r) => r.farmerId?.name || '—' },
         { label: 'Total', render: (r) => <strong className="text-[#287A3D]">{formatCurrency(r.pricingSnapshot?.totalAmount)}</strong> },
         { label: 'Status', render: (r) => <StatusBadge status={r.bookingStatus} /> },
+        { label: 'Tracking', render: (r) => <Link className="font-semibold text-[#287A3D] hover:underline" to={`/admin/tracking?bookingId=${r._id}`}>View map</Link> },
       ]}
     />
   );

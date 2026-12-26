@@ -35,7 +35,11 @@ import {
   uploadBufferToCloudinary,
 } from '../services/cloudinary.service.js';
 import { createNotification } from '../services/notification.service.js';
-import { broadcastAvailabilityUpdate, broadcastOperatorStatusUpdate } from '../services/realtime.service.js';
+import {
+  broadcastAvailabilityUpdate,
+  broadcastOperatorStatusUpdate,
+  broadcastTrackingStopped,
+} from '../services/realtime.service.js';
 import { enrichOperatorAvailability } from '../services/operator.service.js';
 import { releaseCouponReservation } from '../services/coupon.service.js';
 import { ApiError, asyncHandler, sendSuccess } from '../utils/api.js';
@@ -638,13 +642,19 @@ export const updateOwnerBookingStatus = asyncHandler(async (req, res) => {
     booking.statusHistory.push({ status, note, changedBy: req.user._id });
     if (status === BOOKING_STATUS.RETURNED) booking.actualReturnAt = booking.actualReturnAt || new Date();
 
-    if (status === BOOKING_STATUS.COMPLETED || status === BOOKING_STATUS.CANCELLED) {
+    if ([BOOKING_STATUS.RETURNED, BOOKING_STATUS.COMPLETED, BOOKING_STATUS.CANCELLED].includes(status)) {
       await EquipmentUnit.updateOne(
         { _id: booking.equipmentUnitId },
         { $set: { availabilityStatus: UNIT_AVAILABILITY.AVAILABLE, activeBookingId: null } }
       );
       broadcastAvailabilityUpdate({ equipmentId: booking.equipmentId, ownerId: booking.ownerId, bookingStatus: booking.bookingStatus });
-      if (booking.operatorId) broadcastOperatorStatusUpdate({ operatorId: booking.operatorId, ownerId: booking.ownerId, status: 'AVAILABLE' });
+      if (booking.operatorId) {
+        broadcastOperatorStatusUpdate({ operatorId: booking.operatorId, ownerId: booking.ownerId, status: 'AVAILABLE' });
+        await OperatorAssignment.updateOne(
+          { bookingId: booking._id, operatorId: booking.operatorId },
+          { $set: { status: 'COMPLETED' } }
+        );
+      }
       booking.trackingActive = false;
     } else if ([BOOKING_STATUS.ON_THE_WAY, BOOKING_STATUS.IN_PROGRESS].includes(status)) {
       await EquipmentUnit.updateOne(
@@ -655,6 +665,13 @@ export const updateOwnerBookingStatus = asyncHandler(async (req, res) => {
   }
 
   await booking.save();
+  if ([BOOKING_STATUS.RETURNED, BOOKING_STATUS.COMPLETED, BOOKING_STATUS.CANCELLED].includes(booking.bookingStatus)) {
+    broadcastTrackingStopped({
+      bookingId: booking._id,
+      bookingStatus: booking.bookingStatus,
+      actualReturnAt: booking.actualReturnAt,
+    });
+  }
   if (booking.bookingStatus === BOOKING_STATUS.CANCELLED && booking.paymentStatus !== PAYMENT_STATUS.PAID) {
     await releaseCouponReservation(booking);
   }
@@ -667,7 +684,7 @@ export const updateOwnerBookingStatus = asyncHandler(async (req, res) => {
     broadcastOperatorStatusUpdate({
       operatorId: booking.operatorId,
       ownerId: booking.ownerId,
-      status: [BOOKING_STATUS.COMPLETED, BOOKING_STATUS.CANCELLED].includes(booking.bookingStatus) ? 'AVAILABLE' : 'BOOKED',
+      status: [BOOKING_STATUS.RETURNED, BOOKING_STATUS.COMPLETED, BOOKING_STATUS.CANCELLED].includes(booking.bookingStatus) ? 'AVAILABLE' : 'BOOKED',
     });
   }
 
@@ -732,6 +749,11 @@ export const settleDeposit = asyncHandler(async (req, res) => {
     changedBy: req.user._id,
   });
   await booking.save();
+  broadcastTrackingStopped({
+    bookingId: booking._id,
+    bookingStatus: booking.bookingStatus,
+    actualReturnAt,
+  });
 
   await EquipmentUnit.updateOne(
     { _id: booking.equipmentUnitId },

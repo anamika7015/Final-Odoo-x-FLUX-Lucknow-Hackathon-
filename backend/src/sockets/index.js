@@ -4,21 +4,9 @@ import { env } from '../config/env.js';
 import { BOOKING_STATUS, ROLES } from '../constants/index.js';
 import { Booking, EquipmentUnit, LocationHistory, User } from '../models/index.js';
 import { registerSocketIO } from '../services/notification.service.js';
+import { isValidLocationPayload } from '../services/tracking.service.js';
 
-const lastWriteByBooking = new Map();
-
-function isValidCoord(lat, lng) {
-  return (
-    typeof lat === 'number' &&
-    typeof lng === 'number' &&
-    Number.isFinite(lat) &&
-    Number.isFinite(lng) &&
-    lat >= -90 &&
-    lat <= 90 &&
-    lng >= -180 &&
-    lng <= 180
-  );
-}
+const LOCATION_PERSIST_INTERVAL_MS = 5_000;
 
 export function initSockets(httpServer) {
   const io = new Server(httpServer, {
@@ -63,10 +51,12 @@ export function initSockets(httpServer) {
     if (socket.user.role === ROLES.OWNER) socket.join(`owner:${userId}`);
     if (socket.user.role === ROLES.SUPER_ADMIN) socket.join('admin:availability');
 
-    socket.on('tracking:join', async ({ bookingId }) => {
+    socket.on('tracking:join', async ({ bookingId } = {}) => {
       try {
         if (!bookingId) return;
-        const booking = await Booking.findById(bookingId).select('farmerId ownerId operatorId').lean();
+        const booking = await Booking.findById(bookingId)
+          .select('farmerId ownerId operatorId latestLocation bookingStatus trackingActive')
+          .lean();
         if (!booking) return socket.emit('tracking:error', { message: 'Booking not found' });
 
         const allowed =
@@ -80,7 +70,12 @@ export function initSockets(httpServer) {
         }
 
         socket.join(`booking:${bookingId}`);
-        socket.emit('tracking:joined', { bookingId });
+        socket.emit('tracking:joined', {
+          bookingId,
+          latestLocation: booking.latestLocation || null,
+          bookingStatus: booking.bookingStatus,
+          trackingActive: booking.trackingActive,
+        });
       } catch {
         socket.emit('tracking:error', { message: 'Failed to join tracking room' });
       }
@@ -92,30 +87,23 @@ export function initSockets(httpServer) {
 
     socket.on('tracking:location:update', async (payload = {}) => {
       try {
-        const { bookingId, lat, lng, accuracy = 0, heading = null, speed = null, recordedAt } = payload;
+        const { bookingId, lat, lng, accuracy = 0, heading = null, speed = null } = payload;
         const now = Date.now();
-        const ts = recordedAt ? new Date(recordedAt) : new Date(now);
-        if (
-          !bookingId
-          || !isValidCoord(lat, lng)
-          || !Number.isFinite(accuracy)
-          || accuracy < 0
-          || !Number.isFinite(ts.getTime())
-          || ts.getTime() > now + 60_000
-          || ts.getTime() < now - 10 * 60_000
-        ) {
+        if (!isValidLocationPayload(payload)) {
           return socket.emit('tracking:error', { message: 'Invalid location payload' });
         }
+        if (socket.data.lastGpsEventAt && now - socket.data.lastGpsEventAt < 1_000) return;
+        socket.data.lastGpsEventAt = now;
 
         const booking = await Booking.findById(bookingId);
         if (!booking) return socket.emit('tracking:error', { message: 'Booking not found' });
 
-        const isAuthorizedOperator =
+        const canPublish =
           (socket.user.role === ROLES.OPERATOR && String(booking.operatorId) === userId) ||
           (socket.user.role === ROLES.OWNER && String(booking.ownerId) === userId);
 
-        if (!isAuthorizedOperator) {
-          return socket.emit('tracking:error', { message: 'Only the assigned operator can publish GPS updates' });
+        if (!canPublish) {
+          return socket.emit('tracking:error', { message: 'Only the assigned operator or equipment owner can publish GPS updates' });
         }
         if (
           !booking.trackingActive
@@ -129,38 +117,51 @@ export function initSockets(httpServer) {
         ) {
           return socket.emit('tracking:error', { message: 'Tracking is not active for this booking' });
         }
-        if (booking.latestLocation?.recordedAt && ts < booking.latestLocation.recordedAt) {
-          return socket.emit('tracking:error', { message: 'Location timestamp is older than the last saved position' });
-        }
-
-        const locationData = { lat, lng, accuracy, heading, speed, recordedAt: ts.toISOString(), operatorId: userId };
-
-        booking.latestLocation = { lat, lng, accuracy, recordedAt: ts };
-        await booking.save();
-
-        // Throttle DB history writes to every ~5 seconds per booking
-        const prev = lastWriteByBooking.get(bookingId) || 0;
-        if (now - prev >= 5000) {
-          lastWriteByBooking.set(bookingId, now);
+        const serverRecordedAt = new Date(now);
+        const locationData = {
+          lat,
+          lng,
+          accuracy,
+          heading,
+          speed,
+          recordedAt: serverRecordedAt.toISOString(),
+          sharedById: userId,
+          sharedByRole: socket.user.role,
+        };
+        const previousWriteAt = booking.latestLocation?.recordedAt
+          ? new Date(booking.latestLocation.recordedAt).getTime()
+          : 0;
+        if (!previousWriteAt || now - previousWriteAt >= LOCATION_PERSIST_INTERVAL_MS) {
+          booking.latestLocation = {
+            lat,
+            lng,
+            accuracy,
+            recordedAt: serverRecordedAt,
+            sharedById: socket.user._id,
+            sharedByRole: socket.user.role,
+          };
           await Promise.all([
+            booking.save(),
             EquipmentUnit.updateOne(
               { _id: booking.equipmentUnitId },
               {
                 $set: {
                   currentLocation: { type: 'Point', coordinates: [lng, lat] },
-                  lastLocationUpdatedAt: ts,
+                  lastLocationUpdatedAt: serverRecordedAt,
                 },
               }
             ),
             LocationHistory.create({
               bookingId: booking._id,
               equipmentUnitId: booking.equipmentUnitId,
-              operatorId: socket.user._id,
+              operatorId: booking.operatorId || (socket.user.role === ROLES.OPERATOR ? socket.user._id : null),
+              sharedById: socket.user._id,
+              sharedByRole: socket.user.role,
               location: { type: 'Point', coordinates: [lng, lat] },
               accuracy,
               heading,
               speed,
-              recordedAt: ts,
+              recordedAt: serverRecordedAt,
             }),
           ]);
         }
@@ -169,8 +170,8 @@ export function initSockets(httpServer) {
           bookingId,
           ...locationData,
         });
-      } catch (err) {
-        socket.emit('tracking:error', { message: err.message || 'Location update failed' });
+      } catch {
+        socket.emit('tracking:error', { message: 'Location update failed; try again when the connection is stable' });
       }
     });
 

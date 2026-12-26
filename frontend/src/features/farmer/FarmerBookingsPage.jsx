@@ -113,7 +113,7 @@ export function FarmerBookingsPage() {
                     {payingId === b._id ? 'Opening Checkout...' : 'Pay Now'}
                   </button>
                 )}
-                {['ON_THE_WAY', 'IN_PROGRESS', 'CONFIRMED', 'READY'].includes(b.bookingStatus) && (
+                {['ON_THE_WAY', 'IN_PROGRESS', 'CONFIRMED', 'READY', 'RETURN_PENDING', 'OVERDUE'].includes(b.bookingStatus) && (
                   <Link to={`/farmer/tracking?bookingId=${b._id}`} className="btn-primary py-1.5 text-xs">
                     <Navigation className="h-3.5 w-3.5" /> Live Tracking
                   </Link>

@@ -1,63 +1,13 @@
-import { useEffect, useState } from 'react';
 import { useLocation, useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { useSelector } from 'react-redux';
-import { Clock3, Navigation } from 'lucide-react';
+import { Navigation } from 'lucide-react';
 import { api } from '@/services/api';
 import { LiveTrackingMap } from '@/features/tracking/LiveTrackingMap';
+import { BookingReturnCountdown } from '@/features/tracking/BookingReturnCountdown';
+import { TrackingShareControl } from '@/features/tracking/TrackingShareControl';
 import { EmptyState, LoadingSkeleton, PageHeader } from '@/components/shared/Feedback';
 import { StatusBadge } from '@/components/shared/StatusBadge';
-import { formatDateTime } from '@/lib/utils';
-
-const CLOSED_STATUSES = new Set(['RETURNED', 'COMPLETED', 'CANCELLED']);
-const RETURNED_STATUSES = new Set(['RETURNED', 'COMPLETED']);
-
-function ReturnCountdown({ booking }) {
-  const [now, setNow] = useState(Date.now());
-  const returned = Boolean(booking.actualReturnAt) || RETURNED_STATUSES.has(booking.bookingStatus);
-  const closed = returned || CLOSED_STATUSES.has(booking.bookingStatus);
-  const dueAt = new Date(booking.returnDueAt || booking.endDate).getTime();
-
-  useEffect(() => {
-    if (closed) return undefined;
-    const timer = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(timer);
-  }, [closed]);
-
-  const remaining = Math.max(0, dueAt - now);
-  const days = Math.floor(remaining / 86_400_000);
-  const hours = Math.floor((remaining % 86_400_000) / 3_600_000);
-  const minutes = Math.floor((remaining % 3_600_000) / 60_000);
-  const seconds = Math.floor((remaining % 60_000) / 1000);
-  const overdue = !closed && dueAt <= now;
-
-  return (
-    <div className="card flex flex-wrap items-center justify-between gap-4 p-4">
-      <div className="flex items-start gap-3">
-        <Clock3 className="mt-0.5 h-5 w-5 text-[#3D7A45]" />
-        <div>
-          <p className="font-semibold text-[#17221A]">
-            {returned ? 'Equipment returned' : booking.bookingStatus === 'CANCELLED' ? 'Booking cancelled' : overdue ? 'Return is overdue' : 'Time until return'}
-          </p>
-          <p className="text-sm text-[#647067]">
-            {returned
-              ? booking.actualReturnAt
-                ? `Confirmed at ${formatDateTime(booking.actualReturnAt)}`
-                : 'Return confirmed.'
-              : booking.bookingStatus === 'CANCELLED'
-                ? 'Return countdown stopped because this booking was cancelled.'
-                : `Return due ${formatDateTime(booking.returnDueAt || booking.endDate)}`}
-          </p>
-        </div>
-      </div>
-      {!closed && (
-        <p className={`font-mono text-lg font-bold tabular-nums ${overdue ? 'text-red-700' : 'text-[#287A3D]'}`}>
-          {overdue ? 'Overdue' : `${days}d ${hours}h ${minutes}m ${seconds}s`}
-        </p>
-      )}
-    </div>
-  );
-}
 
 export function FarmerTrackingPage() {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -106,6 +56,11 @@ export function FarmerTrackingPage() {
           </div>
 
           <div className="card p-4">
+            {ownerView && ['CONFIRMED', 'READY', 'ON_THE_WAY', 'IN_PROGRESS', 'RETURN_PENDING', 'OVERDUE'].includes(activeBooking.bookingStatus) && (
+              <div className="mb-4 border-b border-[#E3E9E1] pb-4">
+                <TrackingShareControl bookingId={activeBooking._id} trackingActive={activeBooking.trackingActive} />
+              </div>
+            )}
             <LiveTrackingMap
               bookingId={activeBooking._id}
               initialLocation={activeBooking.latestLocation}
@@ -115,7 +70,7 @@ export function FarmerTrackingPage() {
               equipmentAddress={savedEquipmentLocation?.address || listedEquipmentLocation}
             />
           </div>
-          <ReturnCountdown booking={activeBooking} />
+          <BookingReturnCountdown booking={activeBooking} />
         </div>
       )}
     </div>

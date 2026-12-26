@@ -78,6 +78,7 @@ const MENUS = {
     { to: '/admin/categories', label: 'Categories', icon: Tag },
     { to: '/admin/coupons', label: 'Coupons', icon: Tag },
     { to: '/admin/bookings', label: 'Bookings', icon: CalendarCheck },
+    { to: '/admin/tracking', label: 'Live Tracking', icon: Navigation },
     { to: '/admin/payments', label: 'Payments', icon: CreditCard },
     { to: '/admin/reports', label: 'Reports', icon: BarChart3 },
     { to: '/settings', label: 'Settings', icon: Settings },

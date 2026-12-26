@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { CalendarCheck, CheckCircle2 } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { CalendarCheck, CheckCircle2, Navigation } from 'lucide-react';
 import { toast } from 'sonner';
 import { api } from '@/services/api';
 import { EmptyState, LoadingSkeleton, PageHeader } from '@/components/shared/Feedback';
@@ -35,6 +36,16 @@ export function OwnerBookingsPage() {
     onError: (err) => toast.error(err.response?.data?.message || 'Settlement failed'),
   });
 
+  const returnMutation = useMutation({
+    mutationFn: (id) => api.patch(`/bookings/${id}/return`),
+    onSuccess: () => {
+      toast.success('Equipment return confirmed; live tracking stopped');
+      queryClient.invalidateQueries({ queryKey: ['owner-bookings'] });
+      queryClient.invalidateQueries({ queryKey: ['tracking'] });
+    },
+    onError: (err) => toast.error(err.response?.data?.message || 'Could not confirm equipment return'),
+  });
+
   return (
     <div>
       <PageHeader title="Incoming Bookings" description="Assign operators, transition rental statuses, and settle return deposits." />
@@ -65,6 +76,11 @@ export function OwnerBookingsPage() {
               </div>
 
               <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-[#E3E9E1]/70">
+                {['CONFIRMED', 'READY', 'ON_THE_WAY', 'IN_PROGRESS', 'RETURN_PENDING', 'OVERDUE'].includes(b.bookingStatus) && (
+                  <Link to={`/owner/tracking?bookingId=${b._id}`} className="btn-secondary py-1.5 text-xs">
+                    <Navigation className="h-3.5 w-3.5" /> Track & Share GPS
+                  </Link>
+                )}
                 <select
                   value={b.operatorId?._id || ''}
                   onChange={(e) =>
@@ -90,6 +106,15 @@ export function OwnerBookingsPage() {
                 {['RETURNED', 'RETURN_PENDING', 'INSPECTION_PENDING'].includes(b.bookingStatus) && (
                   <button onClick={() => settleMutation.mutate(b._id)} className="btn-primary py-1.5 text-xs">
                     <CheckCircle2 className="h-3.5 w-3.5" /> Complete & Settle Deposit
+                  </button>
+                )}
+                {['RETURN_PENDING', 'OVERDUE'].includes(b.bookingStatus) && (
+                  <button
+                    onClick={() => returnMutation.mutate(b._id)}
+                    disabled={returnMutation.isPending}
+                    className="btn-secondary py-1.5 text-xs disabled:opacity-60"
+                  >
+                    <CheckCircle2 className="h-3.5 w-3.5" /> Confirm Return
                   </button>
                 )}
               </div>

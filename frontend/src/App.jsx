@@ -103,13 +103,23 @@ export default function App() {
       queryClient.invalidateQueries({ queryKey: ['owner-dashboard'] });
       queryClient.invalidateQueries({ queryKey: ['admin-dashboard'] });
     };
+    const onTrackingStopped = ({ bookingId } = {}) => {
+      queryClient.invalidateQueries({ queryKey: ['tracking', bookingId] });
+      queryClient.invalidateQueries({ queryKey: ['tracking-history', bookingId] });
+      queryClient.invalidateQueries({ queryKey: ['my-bookings'] });
+      queryClient.invalidateQueries({ queryKey: ['owner-bookings'] });
+      queryClient.invalidateQueries({ queryKey: ['/admin/bookings'] });
+      queryClient.invalidateQueries({ queryKey: ['operator-jobs'] });
+    };
     socket.on('availability:updated', onAvailabilityUpdate);
     socket.on('operator:status:updated', onOperatorUpdate);
     socket.on('notification:new', onNotification);
+    socket.on('tracking:stopped', onTrackingStopped);
     return () => {
       socket.off('availability:updated', onAvailabilityUpdate);
       socket.off('operator:status:updated', onOperatorUpdate);
       socket.off('notification:new', onNotification);
+      socket.off('tracking:stopped', onTrackingStopped);
     };
   }, [accessToken, queryClient]);
 
@@ -221,6 +231,7 @@ export default function App() {
           <Route path="/admin/categories" element={<ProtectedRoute allowedRoles={['SUPER_ADMIN']}><CategoryManagementPage baseUrl="/admin/categories" title="Global Equipment Categories" /></ProtectedRoute>} />
           <Route path="/admin/coupons" element={<ProtectedRoute allowedRoles={['SUPER_ADMIN']}><CouponManagementPage title="Platform Coupon Management" /></ProtectedRoute>} />
           <Route path="/admin/bookings" element={<ProtectedRoute allowedRoles={['SUPER_ADMIN']}><AdminBookingsView /></ProtectedRoute>} />
+          <Route path="/admin/tracking" element={<ProtectedRoute allowedRoles={['SUPER_ADMIN']}><FarmerTrackingPage /></ProtectedRoute>} />
           <Route path="/admin/payments" element={<ProtectedRoute allowedRoles={['SUPER_ADMIN']}><AdminPaymentsView /></ProtectedRoute>} />
           <Route path="/admin/reports" element={<ProtectedRoute allowedRoles={['SUPER_ADMIN']}><AdminDashboard /></ProtectedRoute>} />
         </Route>

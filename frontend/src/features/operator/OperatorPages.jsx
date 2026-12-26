@@ -1,14 +1,14 @@
-import { useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useSelector } from 'react-redux';
-import { CalendarCheck, CheckCircle2, Fuel, Navigation, Play, Square } from 'lucide-react';
+import { CalendarCheck, CheckCircle2, Fuel, Navigation } from 'lucide-react';
 import { toast } from 'sonner';
 import { api } from '@/services/api';
-import { connectSocket } from '@/services/socket';
 import { StatCard } from '@/components/shared/StatCard';
 import { StatusBadge } from '@/components/shared/StatusBadge';
 import { EmptyState, LoadingSkeleton, PageHeader } from '@/components/shared/Feedback';
 import { formatDateTime } from '@/lib/utils';
+import { LiveTrackingMap } from '@/features/tracking/LiveTrackingMap';
+import { BookingReturnCountdown } from '@/features/tracking/BookingReturnCountdown';
+import { TrackingShareControl } from '@/features/tracking/TrackingShareControl';
 
 export function OperatorDashboard() {
   const { data, isLoading } = useQuery({
@@ -54,11 +54,7 @@ export function OperatorDashboard() {
 }
 
 export function OperatorActiveTripPage() {
-  const { accessToken } = useSelector((state) => state.auth);
   const queryClient = useQueryClient();
-  const watchIdRef = useRef(null);
-  const [trackingId, setTrackingId] = useState(null);
-  const [lastCoord, setLastCoord] = useState(null);
 
   const { data: jobs = [], isLoading } = useQuery({
     queryKey: ['operator-jobs'],
@@ -73,83 +69,6 @@ export function OperatorActiveTripPage() {
     },
   });
 
-  const startLiveGPS = async (bookingId) => {
-    if (!navigator.geolocation) {
-      return toast.error('Geolocation is not supported by this browser');
-    }
-    if (!window.isSecureContext) {
-      return toast.error('GPS tracking requires a secure HTTPS connection');
-    }
-    const socket = connectSocket(accessToken);
-    if (!socket) return toast.error('Not connected to live server');
-
-    try {
-      const position = await new Promise((resolve, reject) => {
-        navigator.geolocation.getCurrentPosition(resolve, reject, {
-          enableHighAccuracy: true,
-          maximumAge: 5000,
-          timeout: 15000,
-        });
-      });
-      await api.post(`/tracking/${bookingId}/start`);
-      const job = jobs.find((item) => item._id === bookingId);
-      if (['READY', 'CONFIRMED'].includes(job?.bookingStatus)) {
-        try {
-          await statusMutation.mutateAsync({ id: bookingId, status: 'ON_THE_WAY' });
-        } catch (error) {
-          await api.post(`/tracking/${bookingId}/stop`);
-          throw error;
-        }
-      }
-
-      const publishPosition = (pos) => {
-        const payload = {
-          bookingId,
-          lat: pos.coords.latitude,
-          lng: pos.coords.longitude,
-          accuracy: pos.coords.accuracy,
-          heading: pos.coords.heading,
-          speed: pos.coords.speed,
-          recordedAt: new Date(pos.timestamp).toISOString(),
-        };
-        setLastCoord(payload);
-        socket.emit('tracking:location:update', payload);
-      };
-      publishPosition(position);
-      setTrackingId(bookingId);
-      watchIdRef.current = navigator.geolocation.watchPosition(
-        publishPosition,
-        (error) => {
-          if (watchIdRef.current !== null) navigator.geolocation.clearWatch(watchIdRef.current);
-          watchIdRef.current = null;
-          setTrackingId(null);
-          void api.post(`/tracking/${bookingId}/stop`).catch(() => {
-            toast.error('Could not stop server-side GPS tracking; contact support if it remains active.');
-          });
-          toast.error(`GPS tracking stopped: ${error.message}`);
-        },
-        { enableHighAccuracy: true, maximumAge: 5000, timeout: 15000 }
-      );
-      toast.success('Live foreground GPS tracking started');
-    } catch (error) {
-      toast.error(error.response?.data?.message || error.message || 'Could not start GPS tracking');
-    }
-  };
-
-  const stopLiveGPS = async (bookingId) => {
-    if (watchIdRef.current !== null) {
-      navigator.geolocation.clearWatch(watchIdRef.current);
-      watchIdRef.current = null;
-    }
-    setTrackingId(null);
-    try {
-      await api.post(`/tracking/${bookingId}/stop`);
-      toast.info('Live GPS tracking stopped');
-    } catch (error) {
-      toast.error(error.response?.data?.message || 'GPS updates stopped on this device, but server tracking could not be updated.');
-    }
-  };
-
   if (isLoading) return <LoadingSkeleton rows={3} />;
 
   return (
@@ -158,12 +77,6 @@ export function OperatorActiveTripPage() {
         title="Active Trip & Live GPS"
         description="Start trip to share real foreground browser GPS coordinates with the farmer and owner."
       />
-      {lastCoord && (
-        <div className="rounded-xl bg-[#EAF5E8] border border-[#287A3D]/20 p-3 text-xs text-[#287A3D]">
-          Live GPS broadcasting: <strong>{lastCoord.lat.toFixed(5)}, {lastCoord.lng.toFixed(5)}</strong> (±{Math.round(lastCoord.accuracy)}m)
-        </div>
-      )}
-
       {jobs.length === 0 ? (
         <EmptyState icon={Navigation} title="No assigned jobs" description="Your operator jobs will appear here." />
       ) : (
@@ -182,22 +95,38 @@ export function OperatorActiveTripPage() {
               </div>
 
               <div className="flex flex-wrap gap-2 pt-2 border-t border-[#E3E9E1]/70">
-                {trackingId === job._id ? (
-                  <button onClick={() => stopLiveGPS(job._id)} className="btn-secondary text-xs text-[#DC2626]">
-                    <Square className="h-3.5 w-3.5" /> Stop GPS Tracking
-                  </button>
-                ) : (
-                  <button onClick={() => startLiveGPS(job._id)} className="btn-primary text-xs">
-                    <Play className="h-3.5 w-3.5" /> Start Trip & Share GPS
+                {['CONFIRMED', 'READY', 'ON_THE_WAY', 'IN_PROGRESS', 'RETURN_PENDING', 'OVERDUE'].includes(job.bookingStatus) && (
+                  <TrackingShareControl bookingId={job._id} trackingActive={job.trackingActive} />
+                )}
+                {['READY', 'CONFIRMED'].includes(job.bookingStatus) && (
+                  <button onClick={() => statusMutation.mutate({ id: job._id, status: 'ON_THE_WAY' })} className="btn-secondary text-xs">
+                    Start Trip
                   </button>
                 )}
-                <button onClick={() => statusMutation.mutate({ id: job._id, status: 'IN_PROGRESS' })} className="btn-secondary text-xs">
-                  Arrived / Start Work
-                </button>
-                <button onClick={() => statusMutation.mutate({ id: job._id, status: 'RETURN_PENDING' })} className="btn-secondary text-xs">
-                  Complete Work
-                </button>
+                {['READY', 'ON_THE_WAY'].includes(job.bookingStatus) && (
+                  <button onClick={() => statusMutation.mutate({ id: job._id, status: 'IN_PROGRESS' })} className="btn-secondary text-xs">
+                    Arrived / Start Work
+                  </button>
+                )}
+                {job.bookingStatus === 'IN_PROGRESS' && (
+                  <button onClick={() => statusMutation.mutate({ id: job._id, status: 'RETURN_PENDING' })} className="btn-secondary text-xs">
+                    Complete Work
+                  </button>
+                )}
               </div>
+              {['CONFIRMED', 'READY', 'ON_THE_WAY', 'IN_PROGRESS', 'RETURN_PENDING', 'OVERDUE'].includes(job.bookingStatus) && (
+                <>
+                  <LiveTrackingMap
+                    bookingId={job._id}
+                    initialLocation={job.latestLocation}
+                    destinationCoords={job.deliveryLocation?.coordinates || (job.fieldId?.coordinatesCaptured ? job.fieldId.coordinates?.coordinates : undefined)}
+                    equipmentCoords={job.equipmentLocation?.coordinates || (job.equipmentId?.location?.locationCaptured ? job.equipmentId.location.geo?.coordinates : undefined)}
+                    destinationAddress={job.deliveryLocation?.address || job.fieldId}
+                    equipmentAddress={job.equipmentLocation?.address || job.equipmentId?.location}
+                  />
+                  <BookingReturnCountdown booking={job} />
+                </>
+              )}
             </div>
           ))}
         </div>

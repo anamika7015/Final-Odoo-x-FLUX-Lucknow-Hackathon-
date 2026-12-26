@@ -2,6 +2,7 @@ import { env } from '../config/env.js';
 import {
   ACCOUNT_STATUS,
   BOOKING_STATUS,
+  BOOKING_TRANSITIONS,
   EQUIPMENT_STATUS,
   NOTIFICATION_TYPES,
   PAYMENT_STATUS,
@@ -17,6 +18,7 @@ import {
   FarmerField,
   FarmerProfile,
   OwnerProfile,
+  OperatorAssignment,
   User,
 } from '../models/index.js';
 import {
@@ -26,7 +28,11 @@ import {
   releaseUnitReservationLock,
 } from '../services/booking.service.js';
 import { previewCoupon, releaseCouponReservation, reserveCoupon } from '../services/coupon.service.js';
-import { broadcastAvailabilityUpdate } from '../services/realtime.service.js';
+import {
+  broadcastAvailabilityUpdate,
+  broadcastOperatorStatusUpdate,
+  broadcastTrackingStopped,
+} from '../services/realtime.service.js';
 import { createNotification } from '../services/notification.service.js';
 import { ApiError, asyncHandler, sendSuccess } from '../utils/api.js';
 import { generateCode } from '../utils/crypto.js';
@@ -311,6 +317,7 @@ export const cancelBooking = asyncHandler(async (req, res) => {
   }
 
   booking.bookingStatus = BOOKING_STATUS.CANCELLED;
+  booking.trackingActive = false;
   booking.cancellationReason = req.body.reason || 'Cancelled by farmer';
   booking.statusHistory.push({
     status: BOOKING_STATUS.CANCELLED,
@@ -321,6 +328,7 @@ export const cancelBooking = asyncHandler(async (req, res) => {
     booking.paymentStatus = PAYMENT_STATUS.REFUND_PENDING;
   }
   await booking.save();
+  broadcastTrackingStopped({ bookingId: booking._id, bookingStatus: booking.bookingStatus });
   broadcastAvailabilityUpdate({ equipmentId: booking.equipmentId, ownerId: booking.ownerId, bookingStatus: booking.bookingStatus });
   if (booking.paymentStatus !== PAYMENT_STATUS.REFUND_PENDING) {
     await releaseCouponReservation(booking);
@@ -341,6 +349,70 @@ export const cancelBooking = asyncHandler(async (req, res) => {
   });
 
   return sendSuccess(res, { message: 'Booking cancelled successfully', data: booking });
+});
+
+export const confirmBookingReturn = asyncHandler(async (req, res) => {
+  const booking = await Booking.findById(req.params.id);
+  if (!booking) throw new ApiError(404, 'Booking not found');
+  const isAuthorizedOwner =
+    req.user.role === ROLES.OWNER && String(booking.ownerId) === String(req.user._id);
+  if (!isAuthorizedOwner && req.user.role !== ROLES.SUPER_ADMIN) {
+    throw new ApiError(403, 'Only the rental owner or Super Admin can confirm this return');
+  }
+  if (!(BOOKING_TRANSITIONS[booking.bookingStatus] || []).includes(BOOKING_STATUS.RETURNED)) {
+    throw new ApiError(400, 'This booking is not ready to be marked as returned');
+  }
+
+  const actualReturnAt = booking.actualReturnAt || new Date();
+  booking.bookingStatus = BOOKING_STATUS.RETURNED;
+  booking.actualReturnAt = actualReturnAt;
+  booking.trackingActive = false;
+  booking.statusHistory.push({
+    status: BOOKING_STATUS.RETURNED,
+    note: 'Equipment return confirmed',
+    changedBy: req.user._id,
+    changedAt: actualReturnAt,
+  });
+  await Promise.all([
+    booking.save(),
+    EquipmentUnit.updateOne(
+      { _id: booking.equipmentUnitId },
+      { $set: { availabilityStatus: UNIT_AVAILABILITY.AVAILABLE, activeBookingId: null } }
+    ),
+    OperatorAssignment.updateOne(
+      { bookingId: booking._id },
+      { $set: { status: 'COMPLETED' } }
+    ),
+  ]);
+  broadcastAvailabilityUpdate({
+    equipmentId: booking.equipmentId,
+    ownerId: booking.ownerId,
+    bookingStatus: booking.bookingStatus,
+  });
+  if (booking.operatorId) {
+    broadcastOperatorStatusUpdate({
+      operatorId: booking.operatorId,
+      ownerId: booking.ownerId,
+      status: 'AVAILABLE',
+    });
+  }
+  broadcastTrackingStopped({
+    bookingId: booking._id,
+    bookingStatus: booking.bookingStatus,
+    actualReturnAt,
+  });
+  await createNotification({
+    userId: booking.farmerId,
+    title: `Equipment Returned: ${booking.bookingNumber}`,
+    message: `The rental owner confirmed return of the equipment at ${actualReturnAt.toLocaleString('en-IN')}.`,
+    type: NOTIFICATION_TYPES.EQUIPMENT_RETURNED,
+    relatedBookingId: booking._id,
+    idempotencyKey: `equipment-returned-${booking._id}`,
+  });
+  return sendSuccess(res, {
+    message: 'Equipment return confirmed',
+    data: { bookingId: booking._id, bookingStatus: booking.bookingStatus, actualReturnAt },
+  });
 });
 
 export const requestExtension = asyncHandler(async (req, res) => {
