@@ -12,7 +12,7 @@ export async function connectDB() {
         autoIndex: !env.isProd,
         serverSelectionTimeoutMS: 5000,
       });
-      console.log(`[DB] Connected to MongoDB: ${mongoose.connection.name}`);
+      console.log(`MongoDB Connected: ${mongoose.connection.name}`);
       return mongoose.connection;
     } catch (err) {
       retries += 1;

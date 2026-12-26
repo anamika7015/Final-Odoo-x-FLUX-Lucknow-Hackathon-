@@ -1,18 +1,48 @@
+import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { CalendarCheck, Navigation, XCircle } from 'lucide-react';
+import { CalendarCheck, CreditCard, Navigation, XCircle } from 'lucide-react';
 import { toast } from 'sonner';
 import { api } from '@/services/api';
 import { EmptyState, LoadingSkeleton, PageHeader } from '@/components/shared/Feedback';
 import { StatusBadge } from '@/components/shared/StatusBadge';
 import { formatCurrency, formatDateTime } from '@/lib/utils';
+import { startRazorpayCheckout } from '@/lib/razorpay';
 
 export function FarmerBookingsPage() {
   const queryClient = useQueryClient();
+  const [payingId, setPayingId] = useState(null);
   const { data: bookings = [], isLoading } = useQuery({
     queryKey: ['my-bookings'],
     queryFn: async () => (await api.get('/bookings/my')).data.data,
   });
+
+  const handlePayNow = async (booking) => {
+    try {
+      setPayingId(booking._id);
+      await startRazorpayCheckout({
+        bookingId: booking._id,
+        description: `${booking.equipmentId?.name || 'Equipment Rental'} (${booking.bookingNumber})`,
+        onSuccess: () => {
+          toast.success('Payment verified & booking confirmed!');
+          queryClient.invalidateQueries({ queryKey: ['my-bookings'] });
+          queryClient.invalidateQueries({ queryKey: ['farmer-dashboard'] });
+          setPayingId(null);
+        },
+        onError: (msg) => {
+          toast.error(msg);
+          setPayingId(null);
+        },
+        onDismiss: () => {
+          toast.info('Payment cancelled. You can retry anytime before the hold expires.');
+          setPayingId(null);
+        },
+      });
+    } catch (err) {
+      toast.error(err.response?.data?.message || err.message || 'Unable to start payment');
+      setPayingId(null);
+    }
+  };
 
   const cancelMutation = useMutation({
     mutationFn: (id) => api.patch(`/bookings/${id}/cancel`, { reason: 'Cancelled by farmer' }),
@@ -73,6 +103,16 @@ export function FarmerBookingsPage() {
               )}
 
               <div className="flex flex-wrap items-center gap-2">
+                {b.bookingStatus === 'PENDING_PAYMENT' && b.paymentStatus !== 'PAID' && (
+                  <button
+                    onClick={() => handlePayNow(b)}
+                    disabled={payingId === b._id}
+                    className="btn-primary py-1.5 text-xs disabled:opacity-60"
+                  >
+                    <CreditCard className="h-3.5 w-3.5" />
+                    {payingId === b._id ? 'Opening Checkout...' : 'Pay Now'}
+                  </button>
+                )}
                 {['ON_THE_WAY', 'IN_PROGRESS', 'CONFIRMED', 'READY'].includes(b.bookingStatus) && (
                   <Link to={`/farmer/tracking?bookingId=${b._id}`} className="btn-primary py-1.5 text-xs">
                     <Navigation className="h-3.5 w-3.5" /> Live Tracking

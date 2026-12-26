@@ -84,6 +84,9 @@ export const createRazorpayOrder = asyncHandler(async (req, res) => {
 
   const amountRupees = Number(booking.pricingSnapshot.totalAmount);
   const amountPaise = rupeesToPaise(amountRupees);
+  if (!Number.isFinite(amountPaise) || amountPaise < 100) {
+    throw new ApiError(400, 'Minimum payable amount is ₹1.00 (100 paise)');
+  }
 
   if (!isRazorpayConfigured) {
     throw new ApiError(
@@ -93,16 +96,26 @@ export const createRazorpayOrder = asyncHandler(async (req, res) => {
   }
 
   const client = getRazorpayClient();
-  const order = await client.orders.create({
-    amount: amountPaise,
-    currency: 'INR',
-    receipt: booking.bookingNumber,
-    notes: {
-      bookingId: String(booking._id),
-      bookingNumber: booking.bookingNumber,
-      farmerId: String(req.user._id),
-    },
-  });
+  let order;
+  try {
+    order = await client.orders.create({
+      amount: amountPaise,
+      currency: 'INR',
+      receipt: booking.bookingNumber,
+      notes: {
+        bookingId: String(booking._id),
+        bookingNumber: booking.bookingNumber,
+        farmerId: String(req.user._id),
+      },
+    });
+  } catch (err) {
+    const statusCode = err?.statusCode === 401 ? 401 : 500;
+    const detail =
+      statusCode === 401
+        ? 'Razorpay authentication failed. Check RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET.'
+        : err?.error?.description || err?.message || 'Failed to create Razorpay order';
+    throw new ApiError(statusCode, detail);
+  }
 
   const payment = await Payment.create({
     bookingId: booking._id,

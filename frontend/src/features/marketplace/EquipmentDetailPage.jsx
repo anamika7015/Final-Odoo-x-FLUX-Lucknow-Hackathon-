@@ -13,7 +13,8 @@ import {
   UserCheck,
 } from 'lucide-react';
 import { api } from '@/services/api';
-import { formatCurrency, loadRazorpayScript, unitLabel } from '@/lib/utils';
+import { formatCurrency, unitLabel } from '@/lib/utils';
+import { startRazorpayCheckout } from '@/lib/razorpay';
 import { EquipmentCard } from '@/components/marketplace/EquipmentCard';
 import { LoadingSkeleton } from '@/components/shared/Feedback';
 import { StatusBadge } from '@/components/shared/StatusBadge';
@@ -99,31 +100,28 @@ export function EquipmentDetailPage() {
       const booking = bookingRes.data.data;
       toast.success(`Booking hold ${booking.bookingNumber} created!`);
 
-      // Initiate Razorpay test checkout if configured
+      // Initiate Razorpay Standard Checkout
       try {
-        const orderRes = await api.post('/payments/razorpay/order', { bookingId: booking._id });
-        const order = orderRes.data.data;
-        const ok = await loadRazorpayScript();
-        if (ok && window.Razorpay) {
-          const rzp = new window.Razorpay({
-            key: order.keyId,
-            amount: order.amountPaise,
-            currency: order.currency,
-            name: 'Dharti Agri Rental',
-            description: `${eq.name} (${booking.bookingNumber})`,
-            order_id: order.orderId,
-            handler: async (resp) => {
-              await api.post('/payments/razorpay/verify', resp);
-              toast.success('Payment verified & booking confirmed!');
-              navigate('/farmer/bookings');
-            },
-            theme: { color: '#287A3D' },
-          });
-          rzp.open();
-          return;
-        }
+        await startRazorpayCheckout({
+          bookingId: booking._id,
+          description: `${eq.name} (${booking.bookingNumber})`,
+          prefill: user,
+          onSuccess: () => {
+            toast.success('Payment verified & booking confirmed!');
+            navigate('/farmer/bookings');
+          },
+          onError: (msg) => {
+            toast.error(msg);
+            navigate('/farmer/bookings');
+          },
+          onDismiss: () => {
+            toast.info('Payment cancelled. Your booking is saved as Pending Payment.');
+            navigate('/farmer/bookings');
+          },
+        });
+        return;
       } catch (payErr) {
-        toast.info(payErr.response?.data?.message || 'Booking saved in Pending Payment state.');
+        toast.info(payErr.response?.data?.message || payErr.message || 'Booking saved in Pending Payment state.');
       }
       navigate('/farmer/bookings');
     } catch (err) {
