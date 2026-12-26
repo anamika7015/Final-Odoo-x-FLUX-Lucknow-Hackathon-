@@ -1,25 +1,30 @@
 import { Link } from 'react-router-dom';
-import { MapPin, ShieldCheck, Truck, UserCheck, ArrowRight } from 'lucide-react';
+import { MapPin, ShieldCheck, Truck, UserCheck, ArrowRight, Tractor, TrendingUp } from 'lucide-react';
 import { formatCurrency, unitLabel } from '@/lib/utils';
 import { StatusBadge } from '@/components/shared/StatusBadge';
 
 export function EquipmentCard({ item }) {
   const primaryImage =
     item.images?.find((img) => img.isPrimary)?.secureUrl ||
-    item.images?.[0]?.secureUrl ||
-    'https://images.unsplash.com/photo-1592982537447-7440770cbfc9?auto=format&fit=crop&w=900&q=80';
+    item.images?.[0]?.secureUrl;
 
   const available = item.availability ? item.availability.isAvailable : true;
 
   return (
     <div className="card group overflow-hidden flex flex-col hover:shadow-card hover:-translate-y-0.5 transition-all duration-200">
       <Link to={`/equipment/${item._id}`} className="relative aspect-[16/10] w-full overflow-hidden bg-[#F8FAF6]">
-        <img
-          src={primaryImage}
-          alt={item.name}
-          loading="lazy"
-          className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
-        />
+        {primaryImage ? (
+          <img
+            src={primaryImage}
+            alt={item.name}
+            loading="lazy"
+            className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
+          />
+        ) : (
+          <div role="img" aria-label="No equipment photo available" className="flex h-full w-full items-center justify-center bg-[#EAF5E8] text-[#287A3D]">
+            <Tractor className="h-12 w-12" aria-hidden="true" />
+          </div>
+        )}
         <div className="absolute top-3 left-3 flex gap-1.5 flex-wrap">
           {item.categoryId?.name && (
             <span className="badge bg-white/95 text-[#17221A] shadow-sm backdrop-blur-sm">
@@ -53,6 +58,12 @@ export function EquipmentCard({ item }) {
             {[item.location?.village, item.location?.district, item.location?.state].filter(Boolean).join(', ')}
           </span>
         </div>
+        {item.bookingCount > 0 && (
+          <div className="mt-1 flex items-center gap-1.5 text-xs text-[#647067]">
+            <TrendingUp className="h-3.5 w-3.5 text-[#287A3D] shrink-0" />
+            <span>{item.bookingCount} {item.bookingCount === 1 ? 'rental' : 'rentals'}</span>
+          </div>
+        )}
         <p className="mt-1 text-[10px] font-mono text-[#647067]">
           ID: {item.equipmentCode || item._id}
           {Number.isFinite(item.distanceKm) && ` • ${item.distanceKm} km away`}

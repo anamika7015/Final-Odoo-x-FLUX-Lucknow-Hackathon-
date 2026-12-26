@@ -9,6 +9,7 @@ import {
 } from '../constants/index.js';
 import { Booking, EquipmentCategory, EquipmentListing, EquipmentUnit, OwnerProfile, User } from '../models/index.js';
 import { countAvailableUnits } from '../services/booking.service.js';
+import { POPULAR_RENTAL_BOOKING_STATUSES, rankListingsByBookingCount } from '../services/marketplace.service.js';
 import { ApiError, asyncHandler, buildPagination, sendSuccess } from '../utils/api.js';
 
 export const listCategories = asyncHandler(async (_req, res) => {
@@ -133,7 +134,30 @@ export const listPublicEquipment = asyncHandler(async (req, res) => {
 
   let items;
   let total;
-  if (hasCoordinates && sort === 'distance') {
+  if (sort === 'popular') {
+    const candidateListingIds = await EquipmentListing.find(filter).distinct('_id');
+    const bookingCounts = candidateListingIds.length
+      ? await Booking.aggregate([
+          {
+            $match: {
+              equipmentId: { $in: candidateListingIds },
+              bookingStatus: { $in: POPULAR_RENTAL_BOOKING_STATUSES },
+            },
+          },
+          { $group: { _id: '$equipmentId', bookingCount: { $sum: 1 } } },
+          { $sort: { bookingCount: -1, _id: 1 } },
+        ])
+      : [];
+    const pageCounts = bookingCounts.slice((safePage - 1) * safeLimit, safePage * safeLimit);
+    const pageIds = pageCounts.map((entry) => entry._id);
+    const pageItems = pageIds.length
+      ? await EquipmentListing.find({ ...filter, _id: { $in: pageIds } })
+          .populate('categoryId', 'name slug')
+          .lean()
+      : [];
+    items = rankListingsByBookingCount(pageItems, pageCounts);
+    total = bookingCounts.length;
+  } else if (hasCoordinates && sort === 'distance') {
     const geoFilter = { ...filter };
     delete geoFilter['location.geo'];
     const skip = (safePage - 1) * safeLimit;

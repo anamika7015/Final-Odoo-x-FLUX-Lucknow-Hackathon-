@@ -8,6 +8,10 @@ import {
   calculateDepositSettlement,
   isBookingOverlap,
 } from '../src/services/booking.service.js';
+import {
+  POPULAR_RENTAL_BOOKING_STATUSES,
+  rankListingsByBookingCount,
+} from '../src/services/marketplace.service.js';
 import { decryptText, encryptText, maskAccountNumber } from '../src/utils/crypto.js';
 import { farmerProfileSchema, ownerOnboardingSchema } from '../src/validators/index.js';
 
@@ -41,6 +45,25 @@ describe('Dharti Agri Rental — Core Business Logic & Security', () => {
     expect(
       isBookingOverlap('2026-12-27T08:00:00Z', '2026-12-27T10:00:00Z', '2026-12-27T10:00:00Z', '2026-12-27T12:00:00Z')
     ).toBe(false);
+  });
+
+  test('ranks marketplace listings by real rental bookings and excludes incomplete bookings', () => {
+    const ranked = rankListingsByBookingCount(
+      [{ _id: 'listing-a' }, { _id: 'listing-b' }, { _id: 'listing-c' }],
+      [
+        { _id: 'listing-a', bookingCount: 2 },
+        { _id: 'listing-b', bookingCount: 5 },
+      ]
+    );
+
+    expect(ranked.map(({ _id, bookingCount }) => [_id, bookingCount])).toEqual([
+      ['listing-b', 5],
+      ['listing-a', 2],
+      ['listing-c', 0],
+    ]);
+    expect(POPULAR_RENTAL_BOOKING_STATUSES).toContain('COMPLETED');
+    expect(POPULAR_RENTAL_BOOKING_STATUSES).not.toContain('PENDING_PAYMENT');
+    expect(POPULAR_RENTAL_BOOKING_STATUSES).not.toContain('CANCELLED');
   });
 
   test('derives hourly and daily rental quantity from the requested dates', () => {
