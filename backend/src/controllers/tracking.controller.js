@@ -1,42 +1,26 @@
-import { BOOKING_STATUS, ROLES } from '../constants/index.js';
-import { Booking, LocationHistory } from '../models/index.js';
+import mongoose from 'mongoose';
+import { Booking, EquipmentCategory, EquipmentListing, LocationHistory } from '../models/index.js';
 import { broadcastTrackingStarted, broadcastTrackingStopped } from '../services/realtime.service.js';
+import {
+  canAccessTrackingBooking,
+  canShareTrackingBooking,
+  isTrackingLocationFresh,
+  TRACKABLE_BOOKING_STATUSES,
+} from '../services/tracking.service.js';
 import { ApiError, asyncHandler, sendSuccess } from '../utils/api.js';
 
-const TRACKABLE_STATUSES = [
-  BOOKING_STATUS.CONFIRMED,
-  BOOKING_STATUS.READY,
-  BOOKING_STATUS.ON_THE_WAY,
-  BOOKING_STATUS.IN_PROGRESS,
-  BOOKING_STATUS.RETURN_PENDING,
-  BOOKING_STATUS.OVERDUE,
-];
-
-function canAccessTracking(user, booking) {
-  const uid = String(user._id);
-  const idOf = (value) => String(value?._id || value);
-  return (
-    user.role === ROLES.SUPER_ADMIN ||
-    idOf(booking.farmerId) === uid ||
-    idOf(booking.ownerId) === uid ||
-    idOf(booking.operatorId) === uid
-  );
-}
-
-function canShareTracking(user, booking) {
-  return (
-    (user.role === ROLES.OPERATOR && String(booking.operatorId) === String(user._id)) ||
-    (user.role === ROLES.OWNER && String(booking.ownerId) === String(user._id))
-  );
+function assertBookingId(bookingId) {
+  if (!mongoose.isValidObjectId(bookingId)) throw new ApiError(400, 'Invalid booking ID');
 }
 
 export const startTracking = asyncHandler(async (req, res) => {
+  assertBookingId(req.params.bookingId);
   const booking = await Booking.findById(req.params.bookingId);
   if (!booking) throw new ApiError(404, 'Booking not found');
-  if (!canShareTracking(req.user, booking)) {
+  if (!canShareTrackingBooking(req.user, booking)) {
     throw new ApiError(403, 'Only the assigned operator or equipment owner can start tracking');
   }
-  if (!TRACKABLE_STATUSES.includes(booking.bookingStatus)) {
+  if (!TRACKABLE_BOOKING_STATUSES.includes(booking.bookingStatus)) {
     throw new ApiError(400, 'Tracking is only available for an active equipment booking');
   }
   booking.trackingActive = true;
@@ -49,9 +33,10 @@ export const startTracking = asyncHandler(async (req, res) => {
 });
 
 export const stopTracking = asyncHandler(async (req, res) => {
+  assertBookingId(req.params.bookingId);
   const booking = await Booking.findById(req.params.bookingId);
   if (!booking) throw new ApiError(404, 'Booking not found');
-  if (!canShareTracking(req.user, booking)) {
+  if (!canShareTrackingBooking(req.user, booking)) {
     throw new ApiError(403, 'Only the assigned operator or equipment owner can stop tracking');
   }
   booking.trackingActive = false;
@@ -61,15 +46,20 @@ export const stopTracking = asyncHandler(async (req, res) => {
 });
 
 export const getLatestLocation = asyncHandler(async (req, res) => {
+  assertBookingId(req.params.bookingId);
   const booking = await Booking.findById(req.params.bookingId)
-    .populate('equipmentId', 'name images location')
+    .populate({
+      path: 'equipmentId',
+      select: 'name equipmentCode images categoryId location',
+      populate: { path: 'categoryId', select: 'name' },
+    })
     .populate('operatorId', 'name phone')
     .populate('farmerId', 'name')
     .populate('ownerId', 'name')
     .populate('fieldId', 'fieldName village district coordinates')
     .lean();
   if (!booking) throw new ApiError(404, 'Booking not found');
-  if (!canAccessTracking(req.user, booking)) {
+  if (!canAccessTrackingBooking(req.user, booking)) {
     throw new ApiError(403, 'Unauthorized tracking access');
   }
 
@@ -80,6 +70,9 @@ export const getLatestLocation = asyncHandler(async (req, res) => {
       bookingNumber: booking.bookingNumber,
       bookingStatus: booking.bookingStatus,
       trackingActive: booking.trackingActive,
+      trackingStatus: booking.trackingActive
+        ? (isTrackingLocationFresh(booking.latestLocation?.recordedAt) ? 'ONLINE' : booking.latestLocation ? 'OFFLINE' : 'WAITING')
+        : 'STOPPED',
       latestLocation: booking.latestLocation || null,
       startDate: booking.startDate,
       endDate: booking.endDate,
@@ -96,9 +89,10 @@ export const getLatestLocation = asyncHandler(async (req, res) => {
 });
 
 export const getLocationHistory = asyncHandler(async (req, res) => {
+  assertBookingId(req.params.bookingId);
   const booking = await Booking.findById(req.params.bookingId).select('farmerId ownerId operatorId').lean();
   if (!booking) throw new ApiError(404, 'Booking not found');
-  if (!canAccessTracking(req.user, booking)) {
+  if (!canAccessTrackingBooking(req.user, booking)) {
     throw new ApiError(403, 'Unauthorized tracking access');
   }
 
@@ -108,4 +102,61 @@ export const getLocationHistory = asyncHandler(async (req, res) => {
     .lean();
 
   return sendSuccess(res, { message: 'Location history fetched', data: history });
+});
+
+export const listActiveTrackingSessions = asyncHandler(async (req, res) => {
+  const { categoryId, bookingStatus } = req.query;
+  const filter = {
+    trackingActive: true,
+    bookingStatus: { $in: TRACKABLE_BOOKING_STATUSES },
+  };
+  if (bookingStatus) {
+    if (!TRACKABLE_BOOKING_STATUSES.includes(bookingStatus)) {
+      throw new ApiError(400, 'Invalid active booking status filter');
+    }
+    filter.bookingStatus = bookingStatus;
+  }
+  if (categoryId) {
+    if (!mongoose.isValidObjectId(categoryId)) throw new ApiError(400, 'Invalid equipment category ID');
+    const equipmentIds = await EquipmentListing.find({ categoryId }).distinct('_id');
+    filter.equipmentId = { $in: equipmentIds };
+  }
+
+  const [bookings, categories] = await Promise.all([
+    Booking.find(filter)
+      .populate({
+        path: 'equipmentId',
+        select: 'name equipmentCode images categoryId',
+        populate: { path: 'categoryId', select: 'name' },
+      })
+      .populate('operatorId', 'name phone')
+      .populate('farmerId', 'name phone')
+      .populate('ownerId', 'name phone')
+      .sort({ 'latestLocation.recordedAt': -1, updatedAt: -1 })
+      .lean(),
+    EquipmentCategory.find({ isActive: true }).select('name').sort({ name: 1 }).lean(),
+  ]);
+  const serverNow = new Date();
+  const sessions = bookings.map((booking) => ({
+    bookingId: booking._id,
+    bookingNumber: booking.bookingNumber,
+    bookingStatus: booking.bookingStatus,
+    trackingActive: booking.trackingActive,
+    trackingStatus: isTrackingLocationFresh(booking.latestLocation?.recordedAt, serverNow.getTime())
+      ? 'ONLINE'
+      : booking.latestLocation
+        ? 'OFFLINE'
+        : 'WAITING',
+    latestLocation: booking.latestLocation || null,
+    startDate: booking.startDate,
+    endDate: booking.endDate,
+    equipment: booking.equipmentId,
+    operator: booking.operatorId,
+    farmer: booking.farmerId,
+    owner: booking.ownerId,
+  }));
+  return sendSuccess(res, {
+    message: 'Active tracking sessions fetched',
+    data: { sessions, categories, serverNow },
+  });
 });

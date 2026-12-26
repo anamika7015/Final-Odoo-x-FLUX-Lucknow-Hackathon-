@@ -1,26 +1,42 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { MapContainer, Marker, Polyline, Popup, TileLayer, useMap } from 'react-leaflet';
 import L from 'leaflet';
-import { AlertTriangle, LocateFixed, MapPin, Minus, Plus, Wifi, WifiOff } from 'lucide-react';
+import { AlertTriangle, LocateFixed, MapPin, Maximize, Minus, Plus, Wifi, WifiOff } from 'lucide-react';
+import { toast } from 'sonner';
 import { connectSocket } from '@/services/socket';
 import { useSelector } from 'react-redux';
 import { formatDateTime } from '@/lib/utils';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '@/services/api';
 
-// Fix default marker icons under Vite bundling
-delete L.Icon.Default.prototype._getIconUrl;
-L.Icon.Default.mergeOptions({
-  iconRetinaUrl: 'https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon-2x.png',
-  iconUrl: 'https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon.png',
-  shadowUrl: 'https://unpkg.com/leaflet@1.9.4/dist/images/marker-shadow.png',
+const tractorIcon = L.divIcon({
+  className: 'tracking-tractor-marker',
+  html: '<div role="img" aria-label="Operator equipment location" style="width:42px;height:42px;border-radius:9999px;background:#287A3D;border:3px solid white;box-shadow:0 2px 8px #0005;display:flex;align-items:center;justify-content:center;font-size:23px">🚜</div>',
+  iconSize: [42, 42],
+  iconAnchor: [21, 21],
+});
+const farmerIcon = L.divIcon({
+  className: 'tracking-farmer-marker',
+  html: '<div role="img" aria-label="Farmer destination" style="width:38px;height:38px;border-radius:9999px;background:#D9A441;border:3px solid white;box-shadow:0 2px 8px #0005;display:flex;align-items:center;justify-content:center;font-size:20px">🌾</div>',
+  iconSize: [38, 38],
+  iconAnchor: [19, 19],
+});
+const equipmentOriginIcon = L.divIcon({
+  className: 'tracking-equipment-origin-marker',
+  html: '<div role="img" aria-label="Equipment location" style="width:36px;height:36px;border-radius:9999px;background:#5372A3;border:3px solid white;box-shadow:0 2px 8px #0005;display:flex;align-items:center;justify-content:center;font-size:19px">🏠</div>',
+  iconSize: [36, 36],
+  iconAnchor: [18, 18],
 });
 
 function Recenter({ center }) {
   const map = useMap();
+  const centered = useRef(false);
   useEffect(() => {
-    if (center) map.setView(center, map.getZoom(), { animate: true });
-  }, [center?.[0], center?.[1], map]);
+    if (center && !centered.current) {
+      map.setView(center, map.getZoom(), { animate: true });
+      centered.current = true;
+    }
+  }, [center, map]);
   return null;
 }
 
@@ -64,12 +80,20 @@ const isValidPosition = (position) => (
   position
   && Number.isFinite(Number(position.lat))
   && Number.isFinite(Number(position.lng))
+  && Number(position.lat) >= -90
+  && Number(position.lat) <= 90
+  && Number(position.lng) >= -180
+  && Number(position.lng) <= 180
 );
 
 const geoJsonToLatLng = (coordinates) => (
   Array.isArray(coordinates)
   && coordinates.length === 2
   && coordinates.every((coordinate) => Number.isFinite(Number(coordinate)))
+  && Number(coordinates[1]) >= -90
+  && Number(coordinates[1]) <= 90
+  && Number(coordinates[0]) >= -180
+  && Number(coordinates[0]) <= 180
     ? [Number(coordinates[1]), Number(coordinates[0])]
     : null
 );
@@ -95,6 +119,7 @@ export function LiveTrackingMap({
   const [serverOffset, setServerOffset] = useState(0);
   const [map, setMap] = useState(null);
   const [trackingActive, setTrackingActive] = useState(false);
+  const mapShellRef = useRef(null);
   const { data: tracking, isError: trackingError } = useQuery({
     queryKey: ['tracking', bookingId],
     queryFn: async () => (await api.get(`/bookings/${bookingId}/tracking`)).data.data,
@@ -131,7 +156,7 @@ export function LiveTrackingMap({
 
     const onConnect = () => {
       setConnected(true);
-      socket.emit('tracking:join', { bookingId });
+      socket.emit('join_tracking', { bookingId });
     };
     const onDisconnect = () => setConnected(false);
     const onBroadcast = (payload) => {
@@ -150,31 +175,27 @@ export function LiveTrackingMap({
       }
       if (payload.bookingId === bookingId) setTrackingActive(Boolean(payload.trackingActive));
     };
-    const onStopped = (payload) => {
-      if (payload.bookingId === bookingId) {
-        setTrackingActive(false);
-      }
-    };
     const onTrackingStatus = (payload) => {
       if (payload.bookingId === bookingId) setTrackingActive(Boolean(payload.trackingActive));
     };
+    const onTrackingError = (payload) => toast.error(payload?.message || 'Live tracking could not be authorized');
 
     socket.on('connect', onConnect);
     socket.on('disconnect', onDisconnect);
-    socket.on('tracking:location:broadcast', onBroadcast);
-    socket.on('tracking:joined', onJoined);
-    socket.on('tracking:stopped', onStopped);
-    socket.on('tracking:status', onTrackingStatus);
+    socket.on('location_updated', onBroadcast);
+    socket.on('tracking_joined', onJoined);
+    socket.on('tracking_status_changed', onTrackingStatus);
+    socket.on('tracking_error', onTrackingError);
     if (socket.connected) onConnect();
 
     return () => {
-      socket.emit('tracking:leave', { bookingId });
+      socket.emit('leave_tracking', { bookingId });
       socket.off('connect', onConnect);
       socket.off('disconnect', onDisconnect);
-      socket.off('tracking:location:broadcast', onBroadcast);
-      socket.off('tracking:joined', onJoined);
-      socket.off('tracking:stopped', onStopped);
-      socket.off('tracking:status', onTrackingStatus);
+      socket.off('location_updated', onBroadcast);
+      socket.off('tracking_joined', onJoined);
+      socket.off('tracking_status_changed', onTrackingStatus);
+      socket.off('tracking_error', onTrackingError);
     };
   }, [bookingId, accessToken]);
 
@@ -205,11 +226,26 @@ export function LiveTrackingMap({
   const center = livePoint || routePoints.at(-1) || destinationPoint || equipmentPoint;
   const boundsPoints = [livePoint, destinationPoint, equipmentPoint].filter(Boolean);
   const locationOnline = Boolean(
+    trackingActive
+    &&
     livePos?.recordedAt
     && now + serverOffset - new Date(livePos.recordedAt).getTime() <= 60_000
     && now + serverOffset >= new Date(livePos.recordedAt).getTime()
   );
   const handleMapReady = useCallback((instance) => setMap(instance), []);
+  const toggleFullscreen = async () => {
+    if (!mapShellRef.current || !document.fullscreenEnabled) {
+      toast.error('Fullscreen mode is not available in this browser');
+      return;
+    }
+    try {
+      if (document.fullscreenElement) await document.exitFullscreen();
+      else await mapShellRef.current.requestFullscreen();
+      map?.invalidateSize();
+    } catch {
+      toast.error('Could not switch the map to fullscreen');
+    }
+  };
 
   return (
     <div className="min-w-0 space-y-3">
@@ -235,7 +271,7 @@ export function LiveTrackingMap({
       </div>
 
       {center ? (
-        <div className="relative h-[380px] w-full overflow-hidden rounded-xl border border-[#E3E9E1]">
+        <div ref={mapShellRef} className="relative h-[380px] w-full overflow-hidden rounded-xl border border-[#E3E9E1] bg-white [&:fullscreen]:h-screen [&:fullscreen]:w-screen [&:fullscreen]:rounded-none">
           <MapContainer center={center} zoom={12} className="h-full w-full">
             <TileLayer
               attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
@@ -250,20 +286,20 @@ export function LiveTrackingMap({
               <Polyline positions={[livePoint, destinationPoint]} pathOptions={{ color: '#5372A3', weight: 2, dashArray: '6 8' }} />
             )}
             {livePoint && (
-              <Marker position={livePoint}>
+              <Marker position={livePoint} icon={tractorIcon}>
                 <Popup>
-                  <strong>Operator / Owner GPS Position</strong>
+                  <strong>Live equipment / operator location</strong>
                   {livePos.recordedAt && <><br />Updated: {formatDateTime(livePos.recordedAt)}</>}
                 </Popup>
               </Marker>
             )}
             {destinationPoint && (
-              <Marker position={destinationPoint}>
-                <Popup><strong>Delivery / Farm Location</strong></Popup>
+              <Marker position={destinationPoint} icon={farmerIcon}>
+                <Popup><strong>Farmer / delivery destination</strong></Popup>
               </Marker>
             )}
             {equipmentPoint && (
-              <Marker position={equipmentPoint}>
+              <Marker position={equipmentPoint} icon={equipmentOriginIcon}>
                 <Popup><strong>Equipment Owner Location</strong></Popup>
               </Marker>
             )}
@@ -284,6 +320,9 @@ export function LiveTrackingMap({
             </button>
             <button type="button" onClick={() => map?.zoomOut()} aria-label="Zoom out" className="rounded-md border border-[#D8E0D5] bg-white p-2 text-[#17221A] shadow">
               <Minus className="h-4 w-4" />
+            </button>
+            <button type="button" onClick={toggleFullscreen} aria-label="Toggle fullscreen map" className="rounded-md border border-[#D8E0D5] bg-white p-2 text-[#17221A] shadow">
+              <Maximize className="h-4 w-4" />
             </button>
           </div>
         </div>

@@ -15,7 +15,14 @@ import {
 } from '../src/services/marketplace.service.js';
 import { assertCouponApplies } from '../src/services/coupon.service.js';
 import { returnReminderIdempotencyKey } from '../src/jobs/scheduler.js';
-import { isValidLocationPayload } from '../src/services/tracking.service.js';
+import {
+  canAccessTrackingBooking,
+  canShareTrackingBooking,
+  hasMovedSignificantly,
+  isTrackingLocationFresh,
+  isValidLocationPayload,
+  TRACKABLE_BOOKING_STATUSES,
+} from '../src/services/tracking.service.js';
 import { getPaymentFinancials, dedupeCapturedPayments } from '../src/services/financial.service.js';
 import { getOwnerProfileCompletion } from '../src/services/owner-profile.service.js';
 import { decryptText, encryptText, maskAccountNumber } from '../src/utils/crypto.js';
@@ -203,6 +210,45 @@ describe('Dharti Agri Rental — Core Business Logic & Security', () => {
     expect(isValidLocationPayload({ ...valid, accuracy: -1 })).toBe(false);
     expect(isValidLocationPayload({ ...valid, heading: 361 })).toBe(false);
     expect(isValidLocationPayload({ ...valid, bookingId: 'not-an-id' })).toBe(false);
+    expect(isValidLocationPayload({ ...valid, positionTimestamp: Date.now() })).toBe(true);
+    expect(isValidLocationPayload({ ...valid, positionTimestamp: Date.now() - 121_000 })).toBe(false);
+  });
+
+  test('restricts tracking room access and location publishing to booking participants', () => {
+    const operator = { _id: 'operator-1', role: 'OPERATOR' };
+    const unrelatedOperator = { _id: 'operator-2', role: 'OPERATOR' };
+    const farmer = { _id: 'farmer-1', role: 'FARMER' };
+    const admin = { _id: 'admin-1', role: 'SUPER_ADMIN' };
+    const booking = {
+      farmerId: 'farmer-1',
+      ownerId: 'owner-1',
+      operatorId: 'operator-1',
+      bookingStatus: 'IN_PROGRESS',
+    };
+
+    expect(canAccessTrackingBooking(operator, booking)).toBe(true);
+    expect(canAccessTrackingBooking(farmer, booking)).toBe(true);
+    expect(canAccessTrackingBooking(admin, booking)).toBe(true);
+    expect(canAccessTrackingBooking(unrelatedOperator, booking)).toBe(false);
+    expect(canShareTrackingBooking(operator, booking)).toBe(true);
+    expect(canShareTrackingBooking(unrelatedOperator, booking)).toBe(false);
+    expect(canShareTrackingBooking(farmer, booking)).toBe(false);
+    expect(canShareTrackingBooking(admin, booking)).toBe(false);
+    expect(TRACKABLE_BOOKING_STATUSES).toContain(booking.bookingStatus);
+  });
+
+  test('classifies latest tracking fixes as fresh only for the active freshness window', () => {
+    const now = Date.parse('2026-12-27T00:00:00Z');
+    expect(isTrackingLocationFresh(new Date(now - 60_000), now)).toBe(true);
+    expect(isTrackingLocationFresh(new Date(now - 60_001), now)).toBe(false);
+    expect(isTrackingLocationFresh(new Date(now + 1_000), now)).toBe(false);
+    expect(isTrackingLocationFresh(null, now)).toBe(false);
+  });
+
+  test('persists meaningful movement before the five-second heartbeat interval', () => {
+    expect(hasMovedSignificantly({ lat: 22.7, lng: 75.8 }, 22.7003, 75.8)).toBe(true);
+    expect(hasMovedSignificantly({ lat: 22.7, lng: 75.8 }, 22.70001, 75.8)).toBe(false);
+    expect(hasMovedSignificantly(null, 22.7, 75.8)).toBe(true);
   });
 
   test('calculates return deposit settlement with late fee and verified damage', () => {
@@ -359,8 +405,10 @@ describe('Dharti Agri Rental — API Smoke & Auth Guards', () => {
   test('tracking and return endpoints reject unauthenticated access', async () => {
     const tracking = await request(app).patch('/api/v1/bookings/507f1f77bcf86cd799439011/tracking');
     const returnConfirmation = await request(app).patch('/api/v1/bookings/507f1f77bcf86cd799439011/return');
+    const activeTracking = await request(app).get('/api/v1/tracking/active');
     expect(tracking.status).toBe(401);
     expect(returnConfirmation.status).toBe(401);
+    expect(activeTracking.status).toBe(401);
   });
 
   test('support tickets and current location reject unauthenticated access', async () => {

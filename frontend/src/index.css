@@ -26,6 +26,16 @@
   .home-carousel {
     scroll-behavior: auto;
   }
+
+  .tracking-tractor-marker,
+  .tracking-farmer-marker {
+    transition: none;
+  }
+}
+
+.tracking-tractor-marker,
+.tracking-farmer-marker {
+  transition: transform 650ms linear;
 }
 
 .home-carousel {

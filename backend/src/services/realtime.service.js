@@ -24,21 +24,26 @@ export function broadcastOperatorStatusUpdate({ operatorId, ownerId, status }) {
 export function broadcastTrackingStopped({ bookingId, bookingStatus, actualReturnAt = null }) {
   const io = getSocketIO();
   if (!io) return;
-  io.to(`booking:${bookingId}`).emit('tracking:stopped', {
+  const payload = {
     bookingId: String(bookingId),
     bookingStatus,
     actualReturnAt,
     stoppedAt: new Date().toISOString(),
-  });
+    trackingActive: false,
+  };
+  io.to(`booking:${bookingId}`).emit('tracking_status_changed', payload);
+  io.to(`booking:${bookingId}`).emit('tracking:stopped', payload);
 }
 
 export function broadcastTrackingStarted({ bookingId, bookingStatus }) {
   const io = getSocketIO();
   if (!io) return;
-  io.to(`booking:${bookingId}`).emit('tracking:status', {
+  const payload = {
     bookingId: String(bookingId),
     bookingStatus,
     trackingActive: true,
     startedAt: new Date().toISOString(),
-  });
+  };
+  io.to(`booking:${bookingId}`).emit('tracking_status_changed', payload);
+  io.to(`booking:${bookingId}`).emit('tracking:status', payload);
 }

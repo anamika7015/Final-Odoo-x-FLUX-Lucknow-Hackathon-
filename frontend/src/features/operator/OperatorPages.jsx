@@ -29,6 +29,31 @@ export function OperatorDashboard() {
         <StatCard title="Fuel Entries" value={stats.totalFuelEntries || 0} icon={Fuel} tone="neutral" />
       </div>
 
+      <section className="card space-y-3 p-5">
+        <div>
+          <h2 className="text-base font-bold text-[#17221A]">Live Location Sharing</h2>
+          <p className="text-xs text-[#647067]">Share GPS only for bookings assigned to your operator account.</p>
+        </div>
+        {(data?.recentJobs || [])
+          .filter((job) => ['CONFIRMED', 'READY', 'ON_THE_WAY', 'IN_PROGRESS', 'RETURN_PENDING', 'OVERDUE'].includes(job.bookingStatus))
+          .map((job) => (
+            <div key={job._id} className="flex flex-wrap items-center justify-between gap-3 border-t border-[#E3E9E1] pt-3">
+              <div>
+                <p className="text-sm font-semibold text-[#17221A]">{job.equipmentId?.name || 'Equipment'} • {job.bookingNumber}</p>
+                <p className="text-xs text-[#647067]">
+                  {job.latestLocation
+                    ? `${Number(job.latestLocation.lat).toFixed(5)}, ${Number(job.latestLocation.lng).toFixed(5)} • Last update ${formatDateTime(job.latestLocation.recordedAt)}`
+                    : 'No GPS fix has been shared yet'}
+                </p>
+              </div>
+              <TrackingShareControl bookingId={job._id} trackingActive={job.trackingActive} bookingStatus={job.bookingStatus} />
+            </div>
+          ))}
+        {!(data?.recentJobs || []).some((job) => ['CONFIRMED', 'READY', 'ON_THE_WAY', 'IN_PROGRESS', 'RETURN_PENDING', 'OVERDUE'].includes(job.bookingStatus)) && (
+          <p className="border-t border-[#E3E9E1] pt-3 text-sm text-[#647067]">No active assigned booking is available for tracking.</p>
+        )}
+      </section>
+
       <div className="card p-5 space-y-3">
         <h2 className="text-base font-bold text-[#17221A]">Upcoming & Active Jobs</h2>
         {(data?.recentJobs || []).length === 0 ? (
@@ -96,7 +121,7 @@ export function OperatorActiveTripPage() {
 
               <div className="flex flex-wrap gap-2 pt-2 border-t border-[#E3E9E1]/70">
                 {['CONFIRMED', 'READY', 'ON_THE_WAY', 'IN_PROGRESS', 'RETURN_PENDING', 'OVERDUE'].includes(job.bookingStatus) && (
-                  <TrackingShareControl bookingId={job._id} trackingActive={job.trackingActive} />
+                  <TrackingShareControl bookingId={job._id} trackingActive={job.trackingActive} bookingStatus={job.bookingStatus} />
                 )}
                 {['READY', 'CONFIRMED'].includes(job.bookingStatus) && (
                   <button onClick={() => statusMutation.mutate({ id: job._id, status: 'ON_THE_WAY' })} className="btn-secondary text-xs">
