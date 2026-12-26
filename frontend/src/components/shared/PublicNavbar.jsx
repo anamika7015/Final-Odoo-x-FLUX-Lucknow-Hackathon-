@@ -286,7 +286,7 @@ export function PublicNavbar() {
           ) : (
             <>
               <Link to="/login" className="btn-secondary">Login</Link>
-              <Link to="/register?role=OWNER" className="btn-primary">List Your Equipment</Link>
+                <Link to="/login?role=OWNER" className="btn-primary">Become a Rental Partner</Link>
             </>
           )}
         </div>
