@@ -1,10 +1,10 @@
-# Final — Odoo × FLUX Lucknow Hackathon Project
+# Final - Odoo × FLUX Lucknow Hackathon Project
 
 A complete walkthrough of the project, from getting started and login to the available modules and development workflow.
 
 ## Project Overview
 
-**Final — Odoo × FLUX Lucknow Hackathon Project** is a hackathon application built to demonstrate an end-to-end user and business workflow. It brings application access, user authentication, dashboard navigation, and core project operations together in one organized system.
+**Final - Odoo × FLUX Lucknow Hackathon Project** is a hackathon application built to demonstrate an end-to-end user and business workflow. It brings application access, user authentication, dashboard navigation, and core project operations together in one organized system.
 
 > **Note:** Update the environment variables, credentials, and module names below to match the final implementation before deployment.
 
@@ -211,3 +211,613 @@ Add your project's license information here.
 ## Hackathon Team
 
 Add participant names, roles, and contribution details here.
+# 🌾 Dharti Agri Rental
+
+### Smart Agricultural Equipment Rental & Management Platform
+
+**Making agricultural machinery accessible, affordable and easy to manage.**
+
+Dharti Agri Rental is a full-stack agricultural equipment rental management platform developed to simplify the process of renting, managing and operating agricultural machinery.
+
+The platform connects farmers, equipment rental owners, operators and administrators through a unified digital ecosystem. It eliminates manual booking processes, reduces double bookings, simplifies operator coordination and provides transparent payment and equipment management.
+
+---
+
+## 🏆 Hackathon Details
+
+| Details | Information |
+|---|---|
+| Hackathon | Odoo X FLUX Lucknow Hackathon |
+| Round | Final Round |
+| Team Number | 38 |
+| Team Leader | Anamika Pandey |
+| Team Member | Shivanand Kumar |
+| Project Name | Dharti Agri Rental |
+| Project Category | Agriculture Technology |
+| Project Type | Full-Stack Web Application |
+
+---
+
+## 📌 Problem Statement
+
+Agricultural machinery such as tractors, harvesters, rotavators and seed drills is expensive. Purchasing equipment is not financially practical for every farmer, especially when machinery is required seasonally.
+
+However, traditional equipment rental businesses often depend on phone calls, handwritten registers and spreadsheets.
+
+This creates several challenges:
+
+- Difficulty finding available agricultural equipment.
+- Double bookings and scheduling conflicts.
+- Manual booking and payment management.
+- Poor coordination between owners and operators.
+- Lack of transparent rental pricing.
+- Difficulty tracking equipment availability.
+- Inefficient maintenance management.
+- Lack of centralized business records.
+
+Dharti Agri Rental solves these challenges by digitizing the complete agricultural equipment rental lifecycle.
+
+---
+
+## 💡 Our Solution
+
+Dharti Agri Rental provides a centralized digital platform where farmers can discover and rent agricultural machinery while rental owners can efficiently manage their equipment, bookings, operators and business operations.
+
+Unlike a traditional rental marketplace, our platform focuses on the complete rental management ecosystem, from equipment discovery to payment and maintenance.
+
+---
+
+## ✨ Core Features
+
+### 1. Farmer Dashboard
+
+- Farmer registration and authentication.
+- Personalized profile management.
+- Browse agricultural equipment.
+- Search and filter equipment.
+- Check equipment availability.
+- View rental pricing.
+- Request equipment bookings.
+- Track booking status.
+- Online payment support.
+- Booking history.
+- Real-time notifications.
+
+### 2. Equipment Owner Dashboard
+
+- Business profile management.
+- Add, edit and manage equipment.
+- Equipment image uploads.
+- Equipment category management.
+- Rental pricing configuration.
+- Equipment availability management.
+- Accept or reject booking requests.
+- Operator management.
+- Equipment maintenance scheduling.
+- Revenue and booking analytics.
+
+### 3. Operator Dashboard
+
+- View assigned jobs.
+- Access equipment and booking information.
+- Manage job status.
+- View upcoming work.
+- Receive operational notifications.
+- Update work completion status.
+
+### 4. Admin Dashboard
+
+- Centralized platform management.
+- User management.
+- Equipment owner verification.
+- Equipment approval and rejection.
+- Booking monitoring.
+- Equipment category management.
+- Payment monitoring.
+- Dispute management.
+- Platform analytics and reports.
+- Notification management.
+
+### 5. Agricultural Equipment Marketplace
+
+- Public equipment marketplace.
+- Category-based equipment discovery.
+- Search and filtering.
+- Equipment specifications.
+- Transparent rental pricing.
+- Equipment image gallery.
+- Availability information.
+- Responsive browsing experience.
+
+### 6. Booking Management System
+
+- Equipment availability checking.
+- Double-booking prevention.
+- Booking approval workflow.
+- Booking cancellation.
+- Operator assignment.
+- Booking status tracking.
+- Rental completion management.
+- Booking history.
+
+### 7. Online Payment Integration
+
+- Razorpay payment gateway.
+- Secure online payments.
+- Payment verification.
+- Transaction history.
+- Payment status tracking.
+- Refund management support.
+
+### 8. Real-Time Notifications
+
+- Real-time booking updates.
+- Equipment approval notifications.
+- Payment notifications.
+- Operator assignment alerts.
+- In-app notifications.
+- Email notifications.
+
+### 9. Equipment Maintenance Management
+
+- Maintenance scheduling.
+- Equipment status monitoring.
+- Service history.
+- Maintenance reminders.
+- Equipment availability updates.
+
+### 10. Dharti AI Assistant
+
+Dharti AI is an integrated AI-powered assistant designed to simplify platform operations.
+
+Its capabilities include:
+
+- Platform-related assistance.
+- Farmer profile setup.
+- Equipment owner profile setup.
+- Guided equipment listing.
+- Structured equipment detail collection.
+- Assistance with equipment image uploads.
+- Booking-related guidance.
+- Role-based support for farmers, owners, operators and administrators.
+
+### 11. Analytics and Reporting
+
+- Total bookings.
+- Revenue statistics.
+- Equipment utilization.
+- Active equipment monitoring.
+- Booking trends.
+- Operational performance.
+
+---
+
+## 🛠️ Technology Stack
+
+### Frontend
+
+| Technology | Purpose |
+|---|---|
+| React.js | User interface development |
+| Vite | Frontend development and build tooling |
+| JavaScript | Application programming |
+| Tailwind CSS | Responsive styling |
+| shadcn/ui | Reusable UI components |
+| React Router DOM | Client-side routing |
+| React Hook Form | Form management |
+| Zod | Schema validation |
+| TanStack React Query | Server-state management and caching |
+| Axios | API communication |
+| React Icons | Interface icons |
+| Lucide React | Modern iconography |
+| GSAP | Animations |
+| Three.js | Interactive 3D visualizations |
+| Framer Motion | UI transitions |
+| Recharts | Analytics and charts |
+| Sonner | Toast notifications |
+| Socket.IO Client | Real-time communication |
+
+### Backend
+
+| Technology | Purpose |
+|---|---|
+| Node.js | Server-side runtime |
+| Express.js | REST API development |
+| MongoDB Atlas | Cloud database |
+| Mongoose | Database modeling and validation |
+| JWT | Authentication and authorization |
+| Google OAuth | Social authentication |
+| Socket.IO | Real-time communication |
+| Node Cron | Automated scheduled tasks |
+
+### Third-Party Services
+
+| Service | Purpose |
+|---|---|
+| Cloudinary | Image upload and management |
+| Razorpay | Online payment processing |
+| Resend | Transactional email notifications |
+| Google OAuth | Google-based authentication |
+| AI Provider API | Dharti AI assistant |
+
+---
+
+## 🏗️ System Architecture
+
+```text id="caw5h1"
+                 +------------------------+
+                 |       Frontend         |
+                 |  React.js + Vite       |
+                 +-----------+------------+
+                             |
+                          REST API
+                             |
+                 +-----------v------------+
+                 |       Backend          |
+                 |   Node.js + Express    |
+                 +-----------+------------+
+                             |
+          +------------------+------------------+
+          |                  |                  |
+ +--------v-------+  +-------v-------+  +-------v-------+
+ | MongoDB Atlas  |  |  Cloudinary   |  |   Razorpay    |
+ |    Database    |  | Image Storage |  |   Payments    |
+ +----------------+  +---------------+  +---------------+
+          |                  |                  |
+ +--------v-------+  +-------v-------+  +-------v-------+
+ |   Socket.IO    |  |    Resend     |  |  Dharti AI    |
+ | Real-time Data |  |    Emails     |  |  Assistant    |
+ +----------------+  +---------------+  +---------------+
+```
+
+---
+
+## 🔄 Application Workflow
+
+1. Equipment owners register and create their business profiles.
+2. Owners list agricultural equipment with pricing, specifications and images.
+3. Farmers browse and search for available equipment.
+4. Farmers submit equipment rental requests.
+5. Equipment owners review and approve bookings.
+6. Operators are assigned to the required jobs.
+7. Farmers complete rental payments.
+8. Equipment is rented and work is performed.
+9. Booking and payment records are updated.
+10. Equipment becomes available for future rentals.
+
+---
+
+## 📂 Project Structure
+
+```text id="1sx8o5"
+Dharti-Agri-Rental/
+│
+├── frontend/
+│   ├── public/
+│   ├── src/
+│   │   ├── assets/
+│   │   ├── components/
+│   │   ├── pages/
+│   │   ├── layouts/
+│   │   ├── services/
+│   │   ├── hooks/
+│   │   ├── context/
+│   │   ├── routes/
+│   │   ├── lib/
+│   │   ├── App.jsx
+│   │   └── main.jsx
+│   ├── .env
+│   ├── package.json
+│   └── vite.config.js
+│
+├── backend/
+│   ├── config/
+│   ├── controllers/
+│   ├── models/
+│   ├── routes/
+│   ├── middlewares/
+│   ├── services/
+│   ├── utils/
+│   ├── jobs/
+│   ├── server.js
+│   ├── .env
+│   └── package.json
+│
+├── .gitignore
+└── README.md
+```
+
+---
+
+## 🚀 Getting Started
+
+### Prerequisites
+
+Make sure the following are installed:
+
+- Node.js
+- npm
+- Git
+- MongoDB Atlas account
+- Cloudinary account
+- Razorpay account
+- Google Cloud Console account
+- Resend account
+- Supported AI provider account
+
+### 1. Clone the Repository
+
+```bash id="6o0eon"
+git clone https://github.com/shivanand91/YOUR_REPOSITORY_NAME.git
+cd YOUR_REPOSITORY_NAME
+```
+
+### 2. Backend Setup
+
+Navigate to the backend directory:
+
+```bash id="d54m2f"
+cd backend
+```
+
+Install dependencies:
+
+```bash id="guhw4c"
+npm install
+```
+
+Create an environment file:
+
+```bash id="ib05vp"
+cp .env.example .env
+```
+
+Configure your environment variables.
+
+Start the backend server:
+
+```bash id="twz3d9"
+npm run dev
+```
+
+Backend runs at:
+
+```text id="6bgsvf"
+http://localhost:5000
+```
+
+### 3. Frontend Setup
+
+Open a new terminal and navigate to the frontend directory:
+
+```bash id="41hngl"
+cd frontend
+```
+
+Install dependencies:
+
+```bash id="qpnjwf"
+npm install
+```
+
+Create the frontend environment file:
+
+```bash id="xiw8i6"
+cp .env.example .env
+```
+
+Start the frontend development server:
+
+```bash id="64m67x"
+npm run dev
+```
+
+Frontend runs at:
+
+```text id="6c4pgl"
+http://localhost:5173
+```
+
+---
+
+## 🔐 Environment Variables
+
+### Backend Configuration
+
+Create a `.env` file inside the backend directory.
+
+```env id="5c5k0h"
+NODE_ENV=development
+PORT=5000
+
+MONGODB_URI=your_mongodb_connection_string
+
+CLIENT_URL=http://localhost:5173
+CORS_ORIGINS=http://localhost:5173
+
+JWT_ACCESS_SECRET=your_access_secret
+JWT_REFRESH_SECRET=your_refresh_secret
+JWT_ACCESS_EXPIRES_IN=15m
+JWT_REFRESH_EXPIRES_IN=7d
+
+GOOGLE_CLIENT_ID=your_google_client_id
+
+CLOUDINARY_CLOUD_NAME=your_cloud_name
+CLOUDINARY_API_KEY=your_api_key
+CLOUDINARY_API_SECRET=your_api_secret
+
+RAZORPAY_KEY_ID=your_razorpay_key
+RAZORPAY_KEY_SECRET=your_razorpay_secret
+RAZORPAY_WEBHOOK_SECRET=your_webhook_secret
+
+RESEND_API_KEY=your_resend_api_key
+EMAIL_FROM=your_verified_sender_email
+
+AI_PROVIDER=your_ai_provider
+AI_API_KEY=your_ai_api_key
+AI_MODEL=your_ai_model
+
+DATA_ENCRYPTION_KEY=your_secure_encryption_key
+
+MAX_EQUIPMENT_IMAGES=4
+MAX_IMAGE_SIZE_MB=5
+BOOKING_HOLD_MINUTES=15
+HOURLY_REMINDER_MINUTES=30
+ENABLE_CRON=true
+ALLOW_LOCAL_ADMIN_SEED=false
+```
+
+### Frontend Configuration
+
+Create a `.env` file inside the frontend directory.
+
+```env id="hq6zq4"
+VITE_API_URL=http://localhost:5000/api
+VITE_GOOGLE_CLIENT_ID=your_google_client_id
+VITE_RAZORPAY_KEY_ID=your_razorpay_key
+```
+
+**Security Note:** Never commit actual API keys, passwords, database credentials or `.env` files to GitHub.
+
+---
+
+## 🔌 API Modules
+
+| Module | Endpoint |
+|---|---|
+| Authentication | `/api/auth` |
+| User Management | `/api/users` |
+| Farmer Management | `/api/farmers` |
+| Owner Management | `/api/owners` |
+| Equipment | `/api/equipment` |
+| Categories | `/api/categories` |
+| Bookings | `/api/bookings` |
+| Payments | `/api/payments` |
+| Notifications | `/api/notifications` |
+| Operator Management | `/api/operators` |
+| Maintenance | `/api/maintenance` |
+| Administration | `/api/admin` |
+| Dharti AI | `/api/ai` |
+
+---
+
+## 💻 Implementation Highlights
+
+### Authentication & Authorization
+
+- JWT-based authentication.
+- Secure access and refresh tokens.
+- Role-based access control.
+- Google OAuth authentication.
+- Protected frontend routes.
+- Secure backend middleware.
+
+### Database Management
+
+- MongoDB Atlas cloud database.
+- Mongoose schema validation.
+- User and equipment relationships.
+- Booking and payment records.
+- Equipment availability management.
+- Database indexing for optimized queries.
+
+### Image Management
+
+- Cloudinary integration.
+- Multiple equipment image uploads.
+- Image size and file validation.
+- Optimized image delivery.
+
+### Real-Time Communication
+
+- Socket.IO integration.
+- Real-time booking updates.
+- Instant notifications.
+- Operator assignment updates.
+
+### Security
+
+- Environment-based secret management.
+- Input validation and sanitization.
+- Protected API endpoints.
+- Role-based permissions.
+- Secure payment verification.
+- CORS configuration.
+- Rate limiting.
+
+### Performance Optimization
+
+- Route-level code splitting.
+- Lazy loading.
+- React Query caching.
+- Optimized API requests.
+- Cloudinary image optimization.
+- Responsive layouts.
+- Production build optimization.
+
+---
+
+## 📦 Production Build
+
+### Build Frontend
+
+```bash id="8zwivd"
+cd frontend
+npm run build
+```
+
+Preview the production build:
+
+```bash id="d60g2u"
+npm run preview
+```
+
+### Start Backend in Production
+
+```bash id="am5a22"
+cd backend
+npm start
+```
+
+---
+
+## 🎯 Future Scope
+
+- Android and iOS mobile applications.
+- Multilingual support for Indian farmers.
+- Voice-based AI assistant.
+- GPS-based equipment tracking.
+- AI-based equipment recommendations.
+- Weather-based agricultural recommendations.
+- Predictive equipment maintenance.
+- Demand-based equipment scheduling.
+- Offline-friendly access.
+- Digital rental agreements.
+- Advanced agricultural business analytics.
+
+---
+
+## 🌱 Vision
+
+Our vision is to make agricultural machinery accessible to every farmer through technology while empowering equipment owners to manage their rental businesses efficiently.
+
+Dharti Agri Rental aims to bridge the gap between agriculture and technology by creating a transparent, reliable and scalable digital rental ecosystem.
+
+---
+
+## 👥 Meet Our Team
+
+### Team 30 - Odoo X FLUX Lucknow Hackathon Final Round
+
+| Name | Role |
+|---|---|
+| Anamika Pandey | Team Leader |
+| Shivanand Kumar | Team Member |
+
+---
+
+## ❤️ Built With Passion
+
+Built by **Team 38 - Anamika Pandey and Shivanand Kumar** for the Odoo X FLUX Lucknow Hackathon Final Round.
+
+**Dharti Agri Rental - Empowering Farmers Through Technology.**
