@@ -179,39 +179,9 @@ export const Footer = memo(function Footer() {
           ))}
         </div>
 
-        {/* Feature strip */}
+        
 
-        <div className="mt-12 flex flex-col gap-3 rounded-2xl border border-[#E2EADF] bg-white/70 px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-6">
-
-          <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#EAF3E7] text-[#287A3D]">
-              <Tractor size={21} aria-hidden="true" />
-            </div>
-
-            <div>
-              <p className="text-sm font-bold text-[#233326]">
-                Better Farming Starts Here
-              </p>
-
-              <p className="mt-0.5 text-xs text-[#788578]">
-                Affordable machinery. Stronger farming communities.
-              </p>
-            </div>
-          </div>
-
-          <Link
-            to="/marketplace"
-            className="group inline-flex items-center gap-2 text-sm font-bold text-[#287A3D] transition-colors hover:text-[#1F6232]"
-          >
-            Explore Equipment
-
-            <ArrowUpRight
-              size={16}
-              aria-hidden="true"
-              className="transition-transform duration-200 group-hover:translate-x-0.5 group-hover:-translate-y-0.5"
-            />
-          </Link>
-        </div>
+        
 
         {/* Copyright */}
 
