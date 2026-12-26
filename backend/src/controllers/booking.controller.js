@@ -15,7 +15,12 @@ import {
   FarmerField,
   OwnerProfile,
 } from '../models/index.js';
-import { calculateBookingPricing, findAvailableUnit } from '../services/booking.service.js';
+import {
+  calculateBillableQuantity,
+  calculateBookingPricing,
+  findAvailableUnit,
+  releaseUnitReservationLock,
+} from '../services/booking.service.js';
 import { createNotification } from '../services/notification.service.js';
 import { ApiError, asyncHandler, sendSuccess } from '../utils/api.js';
 import { generateCode } from '../utils/crypto.js';
@@ -60,49 +65,60 @@ export const createBooking = asyncHandler(async (req, res) => {
   });
 
   const groupDiscountPercent = groupBooking?.isGroup && (groupBooking.memberCount || 0) >= 3 ? 5 : 0;
+  const billableQuantity = calculateBillableQuantity({
+    rentalUnit: listing.pricing.unit,
+    startDate: start,
+    endDate: end,
+    requestedQuantity: quantity,
+  });
   const pricingSnapshot = calculateBookingPricing({
     listing,
-    quantity,
+    quantity: billableQuantity,
     deliveryRequested,
     groupDiscountPercent,
   });
 
   const holdExpiresAt = new Date(Date.now() + env.bookingHoldMinutes * 60 * 1000);
-  const booking = await Booking.create({
-    bookingNumber: generateCode('BK'),
-    farmerId: req.user._id,
-    ownerId: listing.ownerId,
-    equipmentId: listing._id,
-    equipmentUnitId: availableUnit._id,
-    fieldId: fieldId || null,
-    startDate: start,
-    endDate: end,
-    returnDueAt: end,
-    holdExpiresAt,
-    rentalUnit: listing.pricing.unit,
-    quantity,
-    deliveryRequested,
-    pricingSnapshot,
-    bookingStatus: BOOKING_STATUS.PENDING_PAYMENT,
-    paymentStatus: PAYMENT_STATUS.PENDING,
-    queuePosition: queueCount + 1,
-    groupBooking: groupBooking?.isGroup
-      ? {
-          isGroup: true,
-          groupName: groupBooking.groupName || 'Farmer Group',
-          memberCount: groupBooking.memberCount || 1,
-          agreedDiscountPercent: groupDiscountPercent,
-        }
-      : { isGroup: false, memberCount: 1, agreedDiscountPercent: 0 },
-    notes,
-    statusHistory: [
-      {
-        status: BOOKING_STATUS.PENDING_PAYMENT,
-        note: `Temporary hold created for unit ${availableUnit.assetCode}`,
-        changedBy: req.user._id,
-      },
-    ],
-  });
+  let booking;
+  try {
+    [booking] = await Booking.create([{
+      bookingNumber: generateCode('BK'),
+      farmerId: req.user._id,
+      ownerId: listing.ownerId,
+      equipmentId: listing._id,
+      equipmentUnitId: availableUnit._id,
+      fieldId: fieldId || null,
+      startDate: start,
+      endDate: end,
+      returnDueAt: end,
+      holdExpiresAt,
+      rentalUnit: listing.pricing.unit,
+      quantity: billableQuantity,
+      deliveryRequested,
+      pricingSnapshot,
+      bookingStatus: BOOKING_STATUS.PENDING_PAYMENT,
+      paymentStatus: PAYMENT_STATUS.PENDING,
+      queuePosition: queueCount + 1,
+      groupBooking: groupBooking?.isGroup
+        ? {
+            isGroup: true,
+            groupName: groupBooking.groupName || 'Farmer Group',
+            memberCount: groupBooking.memberCount || 1,
+            agreedDiscountPercent: groupDiscountPercent,
+          }
+        : { isGroup: false, memberCount: 1, agreedDiscountPercent: 0 },
+      notes,
+      statusHistory: [
+        {
+          status: BOOKING_STATUS.PENDING_PAYMENT,
+          note: `Temporary hold created for unit ${availableUnit.assetCode}`,
+          changedBy: req.user._id,
+        },
+      ],
+    }]);
+  } finally {
+    await releaseUnitReservationLock(availableUnit._id, availableUnit.reservationLockToken);
+  }
 
   // Create deposit record if deposit applies
   if (pricingSnapshot.securityDeposit > 0) {

@@ -15,6 +15,7 @@ const equipmentListingSchema = new mongoose.Schema(
   {
     ownerId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true, index: true },
     categoryId: { type: mongoose.Schema.Types.ObjectId, ref: 'EquipmentCategory', required: true, index: true },
+    equipmentCode: { type: String, trim: true, uppercase: true },
     name: { type: String, required: true, trim: true, maxlength: 140 },
     brand: { type: String, trim: true, default: '' },
     model: { type: String, trim: true, default: '' },
@@ -70,5 +71,6 @@ equipmentListingSchema.index({ name: 'text', description: 'text', brand: 'text',
 equipmentListingSchema.index({ status: 1, categoryId: 1, 'pricing.amount': 1 });
 equipmentListingSchema.index({ status: 1, createdAt: -1 });
 equipmentListingSchema.index({ 'location.geo': '2dsphere' });
+equipmentListingSchema.index({ equipmentCode: 1 }, { unique: true, sparse: true });
 
 export const EquipmentListing = mongoose.model('EquipmentListing', equipmentListingSchema);

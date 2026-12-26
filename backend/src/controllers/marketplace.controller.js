@@ -1,5 +1,7 @@
-import { ACTIVE_HOLD_STATUSES, EQUIPMENT_STATUS, UNIT_AVAILABILITY, VERIFICATION_STATUS } from '../constants/index.js';
+import mongoose from 'mongoose';
+import { ACTIVE_HOLD_STATUSES, BOOKING_STATUS, EQUIPMENT_STATUS, UNIT_AVAILABILITY, VERIFICATION_STATUS } from '../constants/index.js';
 import { Booking, EquipmentCategory, EquipmentListing, EquipmentUnit, OwnerProfile } from '../models/index.js';
+import { countAvailableUnits } from '../services/booking.service.js';
 import { ApiError, asyncHandler, buildPagination, sendSuccess } from '../utils/api.js';
 
 export const listCategories = asyncHandler(async (_req, res) => {
@@ -17,12 +19,25 @@ export const listPublicEquipment = asyncHandler(async (req, res) => {
     unit,
     operatorIncluded,
     deliveryAvailable,
+    lat,
+    lng,
+    radiusKm = 50,
     sort = 'newest',
     page = 1,
     limit = 12,
   } = req.query;
 
   const filter = { status: EQUIPMENT_STATUS.APPROVED };
+  const hasCoordinates = lat !== undefined && lng !== undefined;
+  const latitude = Number(lat);
+  const longitude = Number(lng);
+  const radius = Math.max(1, Math.min(200, Number(radiusKm) || 50));
+  if (hasCoordinates) {
+    if (!Number.isFinite(latitude) || latitude < -90 || latitude > 90 || !Number.isFinite(longitude) || longitude < -180 || longitude > 180) {
+      throw new ApiError(400, 'A valid latitude and longitude are required');
+    }
+    filter['location.geo'] = { $geoWithin: { $centerSphere: [[longitude, latitude], radius / 6378.1] } };
+  }
 
   if (search) {
     filter.$or = [
@@ -33,7 +48,7 @@ export const listPublicEquipment = asyncHandler(async (req, res) => {
   }
   if (category) {
     if (category.match(/^[0-9a-fA-F]{24}$/)) {
-      filter.categoryId = category;
+      filter.categoryId = new mongoose.Types.ObjectId(category);
     } else {
       const cat = await EquipmentCategory.findOne({ slug: category.toLowerCase() }).select('_id').lean();
       if (cat) filter.categoryId = cat._id;
@@ -62,6 +77,41 @@ export const listPublicEquipment = asyncHandler(async (req, res) => {
   if (operatorIncluded === 'true') filter.operatorIncluded = true;
   if (deliveryAvailable === 'true') filter.deliveryAvailable = true;
 
+  if (hasCoordinates) {
+    const nearbyListings = await EquipmentListing.find(filter).select('_id').lean();
+    const nearbyUnits = await EquipmentUnit.find({
+      listingId: { $in: nearbyListings.map((item) => item._id) },
+      availabilityStatus: {
+        $nin: [
+          UNIT_AVAILABILITY.MAINTENANCE,
+          UNIT_AVAILABILITY.BREAKDOWN,
+          UNIT_AVAILABILITY.RETIRED,
+          UNIT_AVAILABILITY.IN_USE,
+        ],
+      },
+    }).select('_id listingId').lean();
+    const nearbyUnitIds = nearbyUnits.map((unit) => unit._id);
+    const occupiedUnits = await Booking.distinct('equipmentUnitId', {
+      equipmentUnitId: { $in: nearbyUnitIds },
+      bookingStatus: { $in: ACTIVE_HOLD_STATUSES },
+      startDate: { $lte: new Date() },
+      endDate: { $gt: new Date() },
+      $or: [
+        { bookingStatus: { $ne: BOOKING_STATUS.PENDING_PAYMENT } },
+        { holdExpiresAt: { $gt: new Date() } },
+      ],
+    });
+    const occupiedIds = new Set(occupiedUnits.map(String));
+    const availableListingIds = [
+      ...new Set(
+        nearbyUnits
+          .filter((unit) => !occupiedIds.has(String(unit._id)))
+          .map((unit) => String(unit.listingId))
+      ),
+    ];
+    filter._id = { $in: availableListingIds };
+  }
+
   const sortMap = {
     newest: { createdAt: -1 },
     price_asc: { 'pricing.amount': 1 },
@@ -72,15 +122,39 @@ export const listPublicEquipment = asyncHandler(async (req, res) => {
   const safePage = Math.max(1, Number(page) || 1);
   const safeLimit = Math.min(48, Math.max(1, Number(limit) || 12));
 
-  const [items, total] = await Promise.all([
-    EquipmentListing.find(filter)
-      .populate('categoryId', 'name slug')
-      .sort(sortBy)
-      .skip((safePage - 1) * safeLimit)
-      .limit(safeLimit)
-      .lean(),
-    EquipmentListing.countDocuments(filter),
-  ]);
+  let items;
+  let total;
+  if (hasCoordinates && sort === 'distance') {
+    const geoFilter = { ...filter };
+    delete geoFilter['location.geo'];
+    const skip = (safePage - 1) * safeLimit;
+    [items, total] = await Promise.all([
+      EquipmentListing.aggregate([
+        {
+          $geoNear: {
+            near: { type: 'Point', coordinates: [longitude, latitude] },
+            distanceField: 'distanceMeters',
+            maxDistance: radius * 1000,
+            spherical: true,
+            query: geoFilter,
+          },
+        },
+        { $skip: skip },
+        { $limit: safeLimit },
+      ]).then((listings) => EquipmentListing.populate(listings, { path: 'categoryId', select: 'name slug' })),
+      EquipmentListing.countDocuments(filter),
+    ]);
+  } else {
+    [items, total] = await Promise.all([
+      EquipmentListing.find(filter)
+        .populate('categoryId', 'name slug')
+        .sort(sortBy)
+        .skip((safePage - 1) * safeLimit)
+        .limit(safeLimit)
+        .lean(),
+      EquipmentListing.countDocuments(filter),
+    ]);
+  }
 
   const ownerIds = [...new Set(items.map((i) => String(i.ownerId)))];
   const listingIds = items.map((i) => i._id);
@@ -88,28 +162,48 @@ export const listPublicEquipment = asyncHandler(async (req, res) => {
     OwnerProfile.find({ userId: { $in: ownerIds } })
       .select('userId businessDetails.businessName address.district address.state verificationStatus')
       .lean(),
-    EquipmentUnit.aggregate([
-      { $match: { listingId: { $in: listingIds } } },
-      {
-        $group: {
-          _id: '$listingId',
-          totalUnits: { $sum: 1 },
-          availableUnits: {
-            $sum: { $cond: [{ $eq: ['$availabilityStatus', UNIT_AVAILABILITY.AVAILABLE] }, 1, 0] },
-          },
-        },
+    EquipmentUnit.find({
+      listingId: { $in: listingIds },
+      availabilityStatus: {
+        $nin: [UNIT_AVAILABILITY.MAINTENANCE, UNIT_AVAILABILITY.BREAKDOWN, UNIT_AVAILABILITY.RETIRED],
       },
-    ]),
+    }).select('listingId availabilityStatus').lean(),
   ]);
 
   const ownerMap = new Map(owners.map((o) => [String(o.userId), o]));
-  const unitMap = new Map(unitCounts.map((u) => [String(u._id), u]));
+  const now = new Date();
+  const unitIds = unitCounts.map((unit) => unit._id);
+  const currentBookings = await Booking.find({
+    equipmentUnitId: { $in: unitIds },
+    bookingStatus: { $in: ACTIVE_HOLD_STATUSES },
+    startDate: { $lte: now },
+    endDate: { $gt: now },
+    $or: [{ bookingStatus: { $ne: BOOKING_STATUS.PENDING_PAYMENT } }, { holdExpiresAt: { $gt: now } }],
+  }).select('equipmentUnitId').lean();
+  const occupiedUnitIds = new Set(currentBookings.map((booking) => String(booking.equipmentUnitId)));
+  const unitMap = new Map();
+  for (const unit of unitCounts) {
+    const key = String(unit.listingId);
+    const stats = unitMap.get(key) || { totalUnits: 0, availableUnits: 0 };
+    stats.totalUnits += 1;
+    if (unit.availabilityStatus !== UNIT_AVAILABILITY.IN_USE && !occupiedUnitIds.has(String(unit._id))) {
+      stats.availableUnits += 1;
+    }
+    unitMap.set(key, stats);
+  }
 
   const enriched = items.map((item) => {
     const owner = ownerMap.get(String(item.ownerId));
     const unitStats = unitMap.get(String(item._id)) || { totalUnits: 0, availableUnits: 0 };
+    const [itemLng, itemLat] = item.location?.geo?.coordinates || [];
+    const distanceKm = hasCoordinates && Number.isFinite(item.distanceMeters)
+      ? item.distanceMeters / 1000
+      : hasCoordinates && Number.isFinite(itemLat) && Number.isFinite(itemLng)
+        ? haversineDistanceKm(latitude, longitude, itemLat, itemLng)
+      : undefined;
     return {
-      ...item,
+      ...Object.fromEntries(Object.entries(item).filter(([key]) => key !== 'distanceMeters')),
+      ...(distanceKm !== undefined ? { distanceKm: Number(distanceKm.toFixed(1)) } : {}),
       ownerBusiness: {
         ownerId: item.ownerId,
         businessName: owner?.businessDetails?.businessName || 'Verified Rental Partner',
@@ -122,7 +216,6 @@ export const listPublicEquipment = asyncHandler(async (req, res) => {
       },
     };
   });
-
   return sendSuccess(res, {
     message: 'Equipment listings fetched',
     data: enriched,
@@ -161,11 +254,17 @@ export const getEquipmentDetail = asyncHandler(async (req, res) => {
     throw new ApiError(404, 'Equipment listing not found');
   }
 
+  const now = new Date();
   const [owner, units, similar] = await Promise.all([
     OwnerProfile.findOne({ userId: item.ownerId })
       .select('userId businessDetails address.village address.district address.state address.serviceRadiusKm serviceAreas verificationStatus')
       .lean(),
-    EquipmentUnit.find({ listingId: item._id }).select('assetCode condition availabilityStatus').lean(),
+    EquipmentUnit.find({
+      listingId: item._id,
+      availabilityStatus: {
+        $nin: [UNIT_AVAILABILITY.MAINTENANCE, UNIT_AVAILABILITY.BREAKDOWN, UNIT_AVAILABILITY.RETIRED],
+      },
+    }).select('assetCode condition availabilityStatus').lean(),
     EquipmentListing.find({
       _id: { $ne: item._id },
       categoryId: item.categoryId._id,
@@ -175,6 +274,11 @@ export const getEquipmentDetail = asyncHandler(async (req, res) => {
       .limit(4)
       .lean(),
   ]);
+  const availableUnits = await countAvailableUnits({
+    listingId: item._id,
+    startDate: now,
+    endDate: new Date(now.getTime() + 1000),
+  });
 
   return sendSuccess(res, {
     message: 'Equipment detail fetched',
@@ -183,7 +287,7 @@ export const getEquipmentDetail = asyncHandler(async (req, res) => {
       owner,
       unitSummary: {
         totalUnits: units.length,
-        availableUnits: units.filter((u) => u.availabilityStatus === UNIT_AVAILABILITY.AVAILABLE).length,
+        availableUnits,
       },
       similar,
     },
@@ -200,26 +304,51 @@ export const getEquipmentAvailability = asyncHandler(async (req, res) => {
     .lean();
 
   const unitIds = units.map((u) => u._id);
+  const now = new Date();
   const bookings = await Booking.find({
     equipmentUnitId: { $in: unitIds },
     bookingStatus: { $in: ACTIVE_HOLD_STATUSES },
     endDate: { $gte: new Date() },
+    $or: [{ bookingStatus: { $ne: BOOKING_STATUS.PENDING_PAYMENT } }, { holdExpiresAt: { $gt: now } }],
   })
-    .select('equipmentUnitId startDate endDate bookingStatus')
+    .select('equipmentUnitId startDate endDate bookingStatus holdExpiresAt')
     .lean();
+  const startDate = new Date(req.query.startDate);
+  const endDate = new Date(req.query.endDate);
+  const hasPeriod = Number.isFinite(startDate.getTime()) && Number.isFinite(endDate.getTime()) && endDate > startDate;
+  if ((req.query.startDate || req.query.endDate) && !hasPeriod) {
+    throw new ApiError(400, 'A valid start and end date are required');
+  }
+  const availableUnitsForPeriod = hasPeriod
+    ? await countAvailableUnits({ listingId, startDate, endDate })
+    : undefined;
 
   return sendSuccess(res, {
     message: 'Availability fetched',
     data: {
       totalActiveUnits: units.length,
+      ...(hasPeriod ? { availableUnitsForPeriod, periodStart: startDate, periodEnd: endDate } : {}),
       bookedSlots: bookings.map((b) => ({
+        equipmentUnitId: b.equipmentUnitId,
         startDate: b.startDate,
         endDate: b.endDate,
         status: b.bookingStatus,
+        holdExpiresAt: b.holdExpiresAt,
       })),
     },
   });
+
 });
+
+function haversineDistanceKm(lat1, lng1, lat2, lng2) {
+  const toRadians = (degrees) => (degrees * Math.PI) / 180;
+  const latDelta = toRadians(lat2 - lat1);
+  const lngDelta = toRadians(lng2 - lng1);
+  const a =
+    Math.sin(latDelta / 2) ** 2 +
+    Math.cos(toRadians(lat1)) * Math.cos(toRadians(lat2)) * Math.sin(lngDelta / 2) ** 2;
+  return 6371 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
 
 export const getPublicOwnerProfile = asyncHandler(async (req, res) => {
   const owner = await OwnerProfile.findOne({

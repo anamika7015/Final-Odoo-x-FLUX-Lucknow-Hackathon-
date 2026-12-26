@@ -32,6 +32,8 @@ export const farmerProfileSchema = z.object({
   district: z.string().trim().min(2).max(120).optional(),
   state: z.string().trim().min(2).max(120).optional(),
   pincode: z.string().regex(/^\d{6}$/, 'Pincode must be 6 digits').optional().or(z.literal('')),
+  lat: z.coerce.number().min(-90).max(90).optional(),
+  lng: z.coerce.number().min(-180).max(180).optional(),
   totalLandAreaAcres: z.union([z.coerce.number().min(0).max(50000), z.literal('')]).optional(),
   preferredCrops: z.array(z.string().trim()).optional(),
   farmDetails: z.string().max(1000).optional(),

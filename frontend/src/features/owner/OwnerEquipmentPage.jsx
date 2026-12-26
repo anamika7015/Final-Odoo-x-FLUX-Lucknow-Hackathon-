@@ -64,6 +64,7 @@ export function OwnerEquipmentPage() {
                 <p className="text-sm font-semibold text-[#287A3D]">
                   {formatCurrency(item.pricing?.amount)}{unitLabel(item.pricing?.unit)}
                 </p>
+                <p className="text-[11px] font-mono text-[#647067]">ID: {item.equipmentCode || item._id}</p>
                 <p className="text-xs text-[#647067]">
                   {item.units?.length || 0} physical units • {item.images?.length || 0}/4 images
                 </p>

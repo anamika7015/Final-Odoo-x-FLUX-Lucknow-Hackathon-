@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { Search, SlidersHorizontal, Tractor } from 'lucide-react';
+import { MapPin, Search, SlidersHorizontal, Tractor } from 'lucide-react';
+import { toast } from 'sonner';
 import { api } from '@/services/api';
 import { EquipmentCard } from '@/components/marketplace/EquipmentCard';
 import { EmptyState, LoadingSkeleton } from '@/components/shared/Feedback';
@@ -19,6 +20,9 @@ export function MarketplacePage() {
     deliveryAvailable: false,
     sort: 'newest',
     page: 1,
+    lat: '',
+    lng: '',
+    radiusKm: 50,
   });
 
   const { data: categories = [] } = useQuery({
@@ -47,6 +51,21 @@ export function MarketplacePage() {
       else next.delete(key);
       setSearchParams(next, { replace: true });
     }
+  };
+
+  const detectNearby = () => {
+    if (!navigator.geolocation) {
+      toast.error('Location is not supported by this browser');
+      return;
+    }
+    navigator.geolocation.getCurrentPosition(
+      ({ coords }) => {
+        setFilters((prev) => ({ ...prev, lat: coords.latitude, lng: coords.longitude, sort: 'distance', page: 1 }));
+        toast.success('Showing equipment near your current location');
+      },
+      () => toast.error('Could not access location. Check your browser permission and try again.'),
+      { enableHighAccuracy: true, timeout: 10000 }
+    );
   };
 
   return (
@@ -99,6 +118,7 @@ export function MarketplacePage() {
             <option value="price_asc">Price: Low to High</option>
             <option value="price_desc">Price: High to Low</option>
             <option value="featured">Featured First</option>
+            <option value="distance" disabled={!filters.lat || !filters.lng}>Nearest First</option>
           </select>
         </div>
 
@@ -141,6 +161,18 @@ export function MarketplacePage() {
             onChange={(e) => updateFilter('minPrice', e.target.value)}
             className="w-24 rounded-md border border-[#E3E9E1] bg-white px-2.5 py-1.5 text-xs"
           />
+          <button type="button" onClick={detectNearby} className="btn-secondary py-1.5 text-xs">
+            <MapPin className="h-3.5 w-3.5" /> Use Current Location
+          </button>
+          {filters.lat && filters.lng && (
+            <button
+              type="button"
+              onClick={() => setFilters((prev) => ({ ...prev, lat: '', lng: '', sort: 'newest', page: 1 }))}
+              className="text-[#647067] underline"
+            >
+              Clear nearby filter
+            </button>
+          )}
           <input
             type="number"
             placeholder="Max ₹"
@@ -172,6 +204,9 @@ export function MarketplacePage() {
                   deliveryAvailable: false,
                   sort: 'newest',
                   page: 1,
+                  lat: '',
+                  lng: '',
+                  radiusKm: 50,
                 })
               }
               className="btn-secondary"

@@ -24,7 +24,26 @@ export function FarmerProfilePage() {
     pincode: '',
     totalLandAreaAcres: '',
     preferredLanguage: 'en',
+    preferredCrops: [],
+    farmDetails: '',
+    lat: '',
+    lng: '',
   });
+
+  const detectLocation = () => {
+    if (!navigator.geolocation) {
+      toast.error('Location is not supported by this browser');
+      return;
+    }
+    navigator.geolocation.getCurrentPosition(
+      ({ coords }) => {
+        setForm((current) => ({ ...current, lat: coords.latitude, lng: coords.longitude }));
+        toast.success('Current location added to your profile');
+      },
+      () => toast.error('Could not access location. Check your browser permission and try again.'),
+      { enableHighAccuracy: true, timeout: 10000 }
+    );
+  };
 
   useEffect(() => {
     if (data) {
@@ -37,6 +56,10 @@ export function FarmerProfilePage() {
         pincode: data.profile?.pincode || '',
         totalLandAreaAcres: data.profile?.totalLandAreaAcres || '',
         preferredLanguage: data.profile?.preferredLanguage || 'en',
+        preferredCrops: data.profile?.preferredCrops || [],
+        farmDetails: data.profile?.farmDetails || '',
+        lat: data.profile?.location?.coordinates?.[1] ?? '',
+        lng: data.profile?.location?.coordinates?.[0] ?? '',
       });
     }
   }, [data]);
@@ -62,7 +85,12 @@ export function FarmerProfilePage() {
         onSubmit={(e) => {
           e.preventDefault();
           setFieldErrors({});
-          saveMutation.mutate({ ...form, totalLandAreaAcres: form.totalLandAreaAcres === '' ? undefined : Number(form.totalLandAreaAcres) });
+          saveMutation.mutate({
+            ...form,
+            preferredCrops: form.preferredCrops.filter(Boolean),
+            totalLandAreaAcres: form.totalLandAreaAcres === '' ? undefined : Number(form.totalLandAreaAcres),
+            ...(form.lat !== '' && form.lng !== '' ? { lat: Number(form.lat), lng: Number(form.lng) } : {}),
+          });
         }}
         className="card p-6 space-y-4"
       >
@@ -106,6 +134,25 @@ export function FarmerProfilePage() {
               <option value="en">English</option>
               <option value="hi">हिंदी (Hindi)</option>
             </select>
+          </div>
+          <div className="sm:col-span-2">
+            <label className="text-xs font-semibold text-[#17221A]">Preferred Crops (comma separated)</label>
+            <input
+              value={form.preferredCrops.join(', ')}
+              onChange={(e) => setForm({ ...form, preferredCrops: e.target.value.split(',').map((crop) => crop.trim()) })}
+              placeholder="Wheat, soybean, rice"
+              className="input-field mt-1"
+            />
+          </div>
+          <div className="sm:col-span-2">
+            <label className="text-xs font-semibold text-[#17221A]">Farm Details</label>
+            <textarea value={form.farmDetails} onChange={(e) => setForm({ ...form, farmDetails: e.target.value })} maxLength={1000} className="input-field mt-1" rows={3} />
+          </div>
+          <div className="sm:col-span-2 flex items-center justify-between gap-3 rounded-lg bg-[#F8FAF6] p-3">
+            <span className="text-xs text-[#647067]">
+              {form.lat !== '' && form.lng !== '' ? `Location saved (${Number(form.lat).toFixed(4)}, ${Number(form.lng).toFixed(4)})` : 'Add your location to find nearby equipment.'}
+            </span>
+            <button type="button" onClick={detectLocation} className="btn-secondary shrink-0">Use Current Location</button>
           </div>
         </div>
         <button type="submit" disabled={saveMutation.isPending} className="btn-primary">

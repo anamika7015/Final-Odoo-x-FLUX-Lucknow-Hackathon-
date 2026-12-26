@@ -3,6 +3,7 @@ import { createApp } from '../src/app.js';
 import { hasValidMagicBytes } from '../src/middleware/upload.js';
 import { sanitizeNoSQL } from '../src/middleware/validate.js';
 import {
+  calculateBillableQuantity,
   calculateBookingPricing,
   calculateDepositSettlement,
   isBookingOverlap,
@@ -40,6 +41,27 @@ describe('Dharti Agri Rental — Core Business Logic & Security', () => {
     expect(
       isBookingOverlap('2026-12-27T08:00:00Z', '2026-12-27T10:00:00Z', '2026-12-27T10:00:00Z', '2026-12-27T12:00:00Z')
     ).toBe(false);
+  });
+
+  test('derives hourly and daily rental quantity from the requested dates', () => {
+    expect(calculateBillableQuantity({
+      rentalUnit: 'HOUR',
+      startDate: '2026-12-27T08:00:00Z',
+      endDate: '2026-12-27T10:01:00Z',
+      requestedQuantity: 1,
+    })).toBe(3);
+    expect(calculateBillableQuantity({
+      rentalUnit: 'DAY',
+      startDate: '2026-12-27T08:00:00Z',
+      endDate: '2026-12-28T07:00:00Z',
+      requestedQuantity: 1,
+    })).toBe(1);
+    expect(calculateBillableQuantity({
+      rentalUnit: 'ACRE',
+      startDate: '2026-12-27T08:00:00Z',
+      endDate: '2026-12-27T10:00:00Z',
+      requestedQuantity: 2.5,
+    })).toBe(2.5);
   });
 
   test('calculates return deposit settlement with late fee and verified damage', () => {

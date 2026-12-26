@@ -53,6 +53,10 @@ export function EquipmentCard({ item }) {
             {[item.location?.village, item.location?.district, item.location?.state].filter(Boolean).join(', ')}
           </span>
         </div>
+        <p className="mt-1 text-[10px] font-mono text-[#647067]">
+          ID: {item.equipmentCode || item._id}
+          {Number.isFinite(item.distanceKm) && ` • ${item.distanceKm} km away`}
+        </p>
 
         <div className="mt-3 flex flex-wrap gap-1.5">
           {item.operatorIncluded && (

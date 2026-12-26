@@ -1,6 +1,7 @@
 import { env } from '../config/env.js';
 import { ACTIVE_HOLD_STATUSES, BOOKING_STATUS, UNIT_AVAILABILITY } from '../constants/index.js';
 import { Booking, EquipmentUnit } from '../models/index.js';
+import { randomUUID } from 'node:crypto';
 
 export function calculateBookingPricing({ listing, quantity, deliveryRequested = false, groupDiscountPercent = 0 }) {
   const unitPrice = Number(listing.pricing.amount);
@@ -33,7 +34,11 @@ export async function findAvailableUnit({ listingId, startDate, endDate }) {
   const units = await EquipmentUnit.find({
     listingId,
     availabilityStatus: {
-      $nin: [UNIT_AVAILABILITY.MAINTENANCE, UNIT_AVAILABILITY.BREAKDOWN, UNIT_AVAILABILITY.RETIRED],
+      $nin: [
+        UNIT_AVAILABILITY.MAINTENANCE,
+        UNIT_AVAILABILITY.BREAKDOWN,
+        UNIT_AVAILABILITY.RETIRED,
+      ],
     },
   }).sort({ createdAt: 1 });
 
@@ -41,7 +46,28 @@ export async function findAvailableUnit({ listingId, startDate, endDate }) {
 
   const now = new Date();
   for (const unit of units) {
-    const conflicting = await Booking.findOne({
+    const lockToken = randomUUID();
+    const lockedUnit = await EquipmentUnit.findOneAndUpdate(
+      {
+        _id: unit._id,
+        $or: [
+          { reservationLockUntil: null },
+          { reservationLockUntil: { $lte: now } },
+          { reservationLockUntil: { $exists: false } },
+        ],
+      },
+      {
+        $set: {
+          reservationLockToken: lockToken,
+          reservationLockUntil: new Date(now.getTime() + 30_000),
+        },
+      },
+      { new: true }
+    ).lean();
+
+    if (!lockedUnit) continue;
+
+    const conflicting = await Booking.exists({
       equipmentUnitId: unit._id,
       bookingStatus: { $in: ACTIVE_HOLD_STATUSES },
       $or: [
@@ -50,13 +76,52 @@ export async function findAvailableUnit({ listingId, startDate, endDate }) {
       ],
       startDate: { $lt: new Date(endDate) },
       endDate: { $gt: new Date(startDate) },
-    })
-      .select('_id')
-      .lean();
+    });
 
-    if (!conflicting) return unit;
+    if (!conflicting) return { ...unit.toObject(), reservationLockToken: lockToken };
+
+    await releaseUnitReservationLock(unit._id, lockToken);
   }
   return null;
+}
+
+export async function releaseUnitReservationLock(unitId, lockToken) {
+  await EquipmentUnit.updateOne(
+    { _id: unitId, reservationLockToken: lockToken },
+    { $unset: { reservationLockToken: 1, reservationLockUntil: 1 } }
+  );
+}
+
+export async function countAvailableUnits({ listingId, startDate, endDate }) {
+  const units = await EquipmentUnit.find({
+    listingId,
+    availabilityStatus: {
+      $nin: [
+        UNIT_AVAILABILITY.MAINTENANCE,
+        UNIT_AVAILABILITY.BREAKDOWN,
+        UNIT_AVAILABILITY.RETIRED,
+      ],
+    },
+  }).select('_id').lean();
+  if (!units.length) return 0;
+  const occupied = await Booking.distinct('equipmentUnitId', {
+    equipmentUnitId: { $in: units.map((unit) => unit._id) },
+    bookingStatus: { $in: ACTIVE_HOLD_STATUSES },
+    $or: [
+      { bookingStatus: { $ne: BOOKING_STATUS.PENDING_PAYMENT } },
+      { holdExpiresAt: { $gt: new Date() } },
+    ],
+    startDate: { $lt: new Date(endDate) },
+    endDate: { $gt: new Date(startDate) },
+  });
+  return units.length - occupied.length;
+}
+
+export function calculateBillableQuantity({ rentalUnit, startDate, endDate, requestedQuantity }) {
+  if (rentalUnit === 'ACRE') return Number(requestedQuantity);
+  const durationMs = new Date(endDate).getTime() - new Date(startDate).getTime();
+  const unitMs = rentalUnit === 'DAY' ? 24 * 60 * 60 * 1000 : 60 * 60 * 1000;
+  return Math.ceil(durationMs / unitMs);
 }
 
 export function calculateDepositSettlement({ depositAmount, returnDueAt, actualReturnAt, rentalUnit, lateFeePerUnit = 0, damageDeduction = 0 }) {

@@ -24,7 +24,7 @@ export function OwnerOnboardingPage() {
     phone: '',
     alternatePhone: '',
     businessDetails: { businessName: '', legalBusinessName: '', businessType: 'Individual', description: '', phone: '', email: '' },
-    address: { street: '', village: '', district: 'Indore', state: 'Madhya Pradesh', pincode: '', serviceRadiusKm: 30 },
+    address: { street: '', village: '', district: 'Indore', state: 'Madhya Pradesh', pincode: '', serviceRadiusKm: 30, lat: '', lng: '' },
     taxDetails: { gstRegistered: false, gstin: '', pan: '' },
     payoutDetails: { accountHolderName: '', bankName: '', accountNumber: '', confirmAccountNumber: '', ifscCode: '', upiId: '', preferredMethod: 'BANK' },
     termsAccepted: false,
@@ -38,7 +38,12 @@ export function OwnerOnboardingPage() {
         phone: profile.user?.phone || '',
         alternatePhone: profile.alternatePhone || '',
         businessDetails: { ...prev.businessDetails, ...(profile.businessDetails || {}) },
-        address: { ...prev.address, ...(profile.address || {}) },
+        address: {
+          ...prev.address,
+          ...(profile.address || {}),
+          lat: profile.address?.location?.coordinates?.[1] ?? prev.address.lat,
+          lng: profile.address?.location?.coordinates?.[0] ?? prev.address.lng,
+        },
         taxDetails: { ...prev.taxDetails, ...(profile.taxDetails || {}) },
         payoutDetails: {
           ...prev.payoutDetails,
@@ -62,6 +67,24 @@ export function OwnerOnboardingPage() {
     },
     onError: (err) => toast.error(err.response?.data?.message || 'Failed to save onboarding details'),
   });
+
+  const detectLocation = () => {
+    if (!navigator.geolocation) {
+      toast.error('Location is not supported by this browser');
+      return;
+    }
+    navigator.geolocation.getCurrentPosition(
+      ({ coords }) => {
+        setForm((current) => ({
+          ...current,
+          address: { ...current.address, lat: coords.latitude, lng: coords.longitude },
+        }));
+        toast.success('Current business location added to your profile');
+      },
+      () => toast.error('Could not access location. Check your browser permission and try again.'),
+      { enableHighAccuracy: true, timeout: 10000 }
+    );
+  };
 
   const saveStep = (submit = false) => {
     saveMutation.mutate({
@@ -150,6 +173,14 @@ export function OwnerOnboardingPage() {
             <input placeholder="State" value={form.address.state} onChange={(e) => setForm({ ...form, address: { ...form.address, state: e.target.value } })} className="input-field" />
             <input placeholder="Pincode" value={form.address.pincode} onChange={(e) => setForm({ ...form, address: { ...form.address, pincode: e.target.value } })} className="input-field" />
             <input type="number" placeholder="Service Radius (km)" value={form.address.serviceRadiusKm} onChange={(e) => setForm({ ...form, address: { ...form.address, serviceRadiusKm: Number(e.target.value) } })} className="input-field" />
+            <div className="sm:col-span-2 flex items-center justify-between gap-3 rounded-lg bg-[#F8FAF6] p-3">
+              <span className="text-xs text-[#647067]">
+                {form.address.lat !== '' && form.address.lng !== ''
+                  ? `Location saved (${Number(form.address.lat).toFixed(4)}, ${Number(form.address.lng).toFixed(4)})`
+                  : 'Add your business location for nearby equipment discovery.'}
+              </span>
+              <button type="button" onClick={detectLocation} className="btn-secondary shrink-0">Use Current Location</button>
+            </div>
           </div>
         )}
 

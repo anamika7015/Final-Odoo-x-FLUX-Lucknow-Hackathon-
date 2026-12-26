@@ -62,7 +62,9 @@ export const upsertOwnerProfile = asyncHandler(async (req, res) => {
     }, { runValidators: true });
   }
 
-  let existing = await OwnerProfile.findOne({ userId });
+  let existing = await OwnerProfile.findOne({ userId }).select(
+    '+taxDetails.gstin +taxDetails.pan +encryptedPayoutDetails.accountNumberEncrypted'
+  );
   const update = {};
   if (alternatePhone !== undefined) update.alternatePhone = alternatePhone;
   if (onboardingStep) update.onboardingStep = onboardingStep;
@@ -108,7 +110,9 @@ export const upsertOwnerProfile = asyncHandler(async (req, res) => {
         : prevPayout.accountNumberMasked,
       ...(payoutDetails.accountNumber
         ? { accountNumberEncrypted: encryptText(payoutDetails.accountNumber) }
-        : {}),
+        : prevPayout.accountNumberEncrypted
+          ? { accountNumberEncrypted: prevPayout.accountNumberEncrypted }
+          : {}),
     };
   }
 
@@ -144,7 +148,9 @@ export const upsertOwnerProfile = asyncHandler(async (req, res) => {
 
 export const getOwnerProfile = asyncHandler(async (req, res) => {
   const [profile, user] = await Promise.all([
-    OwnerProfile.findOne({ userId: req.user._id }).lean(),
+    OwnerProfile.findOne({ userId: req.user._id })
+      .select('+taxDetails.gstin +taxDetails.pan')
+      .lean(),
     User.findById(req.user._id).select('name email phone avatar').lean(),
   ]);
   return sendSuccess(res, { message: 'Owner profile fetched', data: { ...(profile || {}), user } });
@@ -290,6 +296,7 @@ export const createEquipment = asyncHandler(async (req, res) => {
   const listing = await EquipmentListing.create({
     ownerId,
     categoryId: req.body.categoryId,
+    equipmentCode: generateCode('EQ'),
     name: req.body.name,
     brand: req.body.brand || '',
     model: req.body.model || '',
@@ -319,7 +326,7 @@ export const createEquipment = asyncHandler(async (req, res) => {
     availabilityStatus: UNIT_AVAILABILITY.AVAILABLE,
     currentLocation: listing.location.geo,
   }));
-  await EquipmentUnit.insertMany(unitDocs);
+  const createdUnits = await EquipmentUnit.insertMany(unitDocs);
 
   await logAudit({
     actorId: ownerId,
@@ -333,7 +340,7 @@ export const createEquipment = asyncHandler(async (req, res) => {
   return sendSuccess(res, {
     statusCode: 201,
     message: 'Equipment created and submitted for admin approval',
-    data: { listing, units: unitDocs },
+    data: { listing, units: createdUnits },
   });
 });
 
