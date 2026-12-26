@@ -20,3 +20,5 @@ export { LocationHistory } from './LocationHistory.js';
 export { RefreshToken } from './RefreshToken.js';
 export { AuditLog } from './AuditLog.js';
 export { SparePart } from './SparePart.js';
+export { SupportTicket } from './SupportTicket.js';
+export { TicketMessage } from './TicketMessage.js';

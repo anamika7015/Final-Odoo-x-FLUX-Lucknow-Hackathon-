@@ -155,7 +155,17 @@ export function OwnerAddEquipmentPage() {
     : adminMode
       ? selectedOwner?.address
       : ownerProfile?.address;
-  const registeredAddressIncomplete = !registeredAddress?.district || !registeredAddress?.state;
+  const registeredBusiness = adminMode ? selectedOwner?.businessDetails : ownerProfile?.businessDetails;
+  const registeredContact = registeredBusiness?.phone || (adminMode ? selectedOwner?.userId?.phone : ownerProfile?.user?.phone);
+  const registeredAddressIncomplete = !editing && (
+    !registeredBusiness?.businessName?.trim()
+    || !registeredContact?.trim()
+    || !registeredAddress?.street?.trim()
+    || !registeredAddress?.village?.trim()
+    || !registeredAddress?.district?.trim()
+    || !registeredAddress?.state?.trim()
+    || !/^\d{6}$/.test(registeredAddress?.pincode || '')
+  );
   const [filePreviews, setFilePreviews] = useState([]);
 
   useEffect(() => {
@@ -393,7 +403,7 @@ export function OwnerAddEquipmentPage() {
             <div className="text-xs text-[#647067]">
               <p className="flex items-center gap-1 font-semibold text-[#17221A]"><MapPin className="h-3.5 w-3.5" /> Registered owner location</p>
               {registeredAddress ? (
-                <p className="mt-1">{[registeredAddress.village, registeredAddress.district, registeredAddress.state, registeredAddress.pincode].filter(Boolean).join(', ') || 'Address details incomplete'}</p>
+                <p className="mt-1">{[registeredAddress.street, registeredAddress.village, registeredAddress.district, registeredAddress.state, registeredAddress.pincode].filter(Boolean).join(', ') || 'Address details incomplete'}</p>
               ) : (
                 <p className="mt-1">
                   {ownerProfileLoading
@@ -404,6 +414,12 @@ export function OwnerAddEquipmentPage() {
                         ? <>Could not load your registered location. <button type="button" className="underline" onClick={() => refetchOwnerProfile()}>Retry</button></>
                         : 'Add a district and state to your business profile before listing equipment.'}
                 </p>
+              )}
+              {registeredAddressIncomplete && !editing && (
+                <div role="alert" className="mt-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
+                  Complete the business name, contact number and full registered address (street, village/city, district, state and pincode) before listing equipment.
+                  {!adminMode && <Link to="/owner/business-profile" target="_blank" rel="noreferrer" className="ml-1 font-semibold underline">Complete profile in another tab</Link>}
+                </div>
               )}
             </div>
           </div>
@@ -448,6 +464,7 @@ export function OwnerAddEquipmentPage() {
               || selectableCategories.length === 0
               || (!adminMode && !editing && (ownerProfileLoading || ownerProfileFailed))
               || (adminMode && !editing && (ownersLoading || ownersFailed || owners.length === 0))
+              || registeredAddressIncomplete
             }
             className="btn-primary"
           >

@@ -16,6 +16,18 @@ const farmerProfileSchema = new mongoose.Schema(
     state: { type: String, trim: true, default: '' },
     pincode: { type: String, trim: true },
     location: { type: locationSchema, default: undefined },
+    currentLocation: {
+      geo: { type: locationSchema, default: undefined },
+      accuracy: { type: Number, min: 0 },
+      capturedAt: { type: Date },
+      address: {
+        formatted: { type: String, trim: true, maxlength: 500 },
+        village: { type: String, trim: true },
+        district: { type: String, trim: true },
+        state: { type: String, trim: true },
+        pincode: { type: String, trim: true },
+      },
+    },
     totalLandAreaAcres: { type: Number, min: 0, default: 0 },
     preferredCrops: [{ type: String, trim: true }],
     farmDetails: { type: String, trim: true, maxlength: 1000 },

@@ -77,4 +77,6 @@ export const env = {
   enableCron: process.env.ENABLE_CRON !== 'false',
   // Tax is configurable and defaults to 0% per agricultural farming hire rules
   gstRatePercent: Number(process.env.RENTAL_GST_PERCENT || 0),
+  reverseGeocodingUrl: process.env.REVERSE_GEOCODING_URL || 'https://nominatim.openstreetmap.org/reverse',
+  reverseGeocodingUserAgent: process.env.REVERSE_GEOCODING_USER_AGENT || 'DhartiAgriRental/1.0',
 };

@@ -5,6 +5,7 @@ import { useDispatch } from 'react-redux';
 import { api } from '@/services/api';
 import { LoadingSkeleton, PageHeader } from '@/components/shared/Feedback';
 import { setUser } from '@/app/store';
+import { formatDateTime } from '@/lib/utils';
 
 export function FarmerProfilePage() {
   const queryClient = useQueryClient();
@@ -37,14 +38,34 @@ export function FarmerProfilePage() {
       return;
     }
     navigator.geolocation.getCurrentPosition(
-      ({ coords }) => {
-        setForm((current) => ({ ...current, lat: coords.latitude, lng: coords.longitude }));
-        setLocating(false);
-        toast.success('Current location added to your profile');
+      async ({ coords }) => {
+        try {
+          const response = await api.patch('/location/current', {
+            lat: coords.latitude,
+            lng: coords.longitude,
+            accuracy: coords.accuracy,
+          });
+          const currentLocation = response.data.data;
+          const address = currentLocation.address || {};
+          setForm((current) => ({
+            ...current,
+            lat: coords.latitude,
+            lng: coords.longitude,
+            village: address.village || current.village,
+            district: address.district || current.district,
+            state: address.state || current.state,
+            pincode: address.pincode || current.pincode,
+          }));
+          toast.success(address.formatted ? `Address detected: ${address.formatted}` : 'Current location synchronized');
+        } catch (error) {
+          toast.error(error.response?.data?.message || 'Location was detected but address could not be synchronized');
+        } finally {
+          setLocating(false);
+        }
       },
       (error) => {
         setLocating(false);
-        toast.error(error.code === error.PERMISSION_DENIED
+        toast.error(        error.code === error.PERMISSION_DENIED
           ? 'Allow location access in your browser and try again.'
           : 'Could not detect your location. Please try again.');
       },
@@ -96,6 +117,15 @@ export function FarmerProfilePage() {
         <div role="alert" className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">
           <span>Could not load your profile. Your saved details are not available yet.</span>
           <button type="button" onClick={() => refetch()} className="font-semibold underline">Try again</button>
+        </div>
+      )}
+      {data?.profile?.currentLocation?.address?.formatted && (
+        <div className="mb-4 rounded-xl border border-[#E3E9E1] bg-white p-4 text-sm">
+          <p className="font-semibold text-[#17221A]">Last synchronized current location</p>
+          <p className="mt-1 text-[#647067]">{data.profile.currentLocation.address.formatted}</p>
+          <p className="mt-1 text-xs text-[#647067]">
+            Updated {formatDateTime(data.profile.currentLocation.capturedAt)}
+          </p>
         </div>
       )}
       <form

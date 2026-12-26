@@ -104,7 +104,10 @@ export const ownerOnboardingSchema = z.object({
       businessType: z.enum(BUSINESS_TYPES).optional(),
       description: z.string().max(1500).or(z.literal('')).optional(),
       category: z.string().max(100).or(z.literal('')).optional(),
-      phone: z.string().max(20).or(z.literal('')).optional(),
+      phone: z.union([
+        z.string().regex(indianPhoneRegex, 'Enter a valid 10-digit Indian business mobile number'),
+        z.literal(''),
+      ]).optional(),
       email: z.string().email().optional().or(z.literal('')),
     })
     .optional(),
@@ -145,6 +148,31 @@ export const ownerOnboardingSchema = z.object({
     .optional(),
   serviceAreas: z.array(z.string().trim()).optional(),
   termsAccepted: z.boolean().optional(),
+});
+
+export const supportTicketCreateSchema = z.object({
+  subject: z.string().trim().min(5).max(160),
+  category: z.enum(['FRAUD', 'SECURITY', 'PAYMENT', 'BOOKING', 'EQUIPMENT', 'ACCOUNT', 'TECHNICAL', 'OTHER']),
+  priority: z.enum(['LOW', 'MEDIUM', 'HIGH', 'URGENT']).optional(),
+  description: z.string().trim().min(10).max(5000),
+  relatedBookingId: z.string().regex(/^[a-f\d]{24}$/i).optional().or(z.literal('')),
+  relatedPaymentId: z.string().regex(/^[a-f\d]{24}$/i).optional().or(z.literal('')),
+});
+
+export const supportMessageSchema = z.object({
+  message: z.string().trim().min(1).max(5000),
+  isInternalNote: z.preprocess((value) => value === true || value === 'true', z.boolean()).default(false),
+});
+
+export const supportStatusSchema = z.object({
+  status: z.enum(['OPEN', 'IN_PROGRESS', 'WAITING_FOR_USER', 'RESOLVED', 'CLOSED']),
+  priority: z.enum(['LOW', 'MEDIUM', 'HIGH', 'URGENT']).optional(),
+});
+
+export const currentLocationSchema = z.object({
+  lat: z.coerce.number().finite().min(-90).max(90),
+  lng: z.coerce.number().finite().min(-180).max(180),
+  accuracy: z.coerce.number().finite().min(0).max(100000),
 });
 
 const equipmentLocationSchema = z.object({

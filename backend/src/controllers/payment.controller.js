@@ -98,6 +98,23 @@ export const createRazorpayOrder = asyncHandler(async (req, res) => {
     );
   }
 
+  const existingPayment = await Payment.findOne({ bookingId: booking._id, farmerId: req.user._id })
+    .sort({ updatedAt: -1 });
+  if (existingPayment?.status === PAYMENT_STATUS.PENDING && existingPayment.razorpayOrderId) {
+    return sendSuccess(res, {
+      message: 'Existing Razorpay order reused',
+      data: {
+        keyId: env.razorpay.keyId,
+        orderId: existingPayment.razorpayOrderId,
+        amountPaise: rupeesToPaise(existingPayment.amount),
+        amountRupees: existingPayment.amount,
+        currency: existingPayment.currency,
+        bookingNumber: booking.bookingNumber,
+        paymentId: existingPayment._id,
+      },
+    });
+  }
+
   const client = getRazorpayClient();
   let order;
   try {
@@ -120,17 +137,42 @@ export const createRazorpayOrder = asyncHandler(async (req, res) => {
     throw new ApiError(statusCode, detail);
   }
 
-  const payment = await Payment.create({
+  const paymentUpdate = {
     bookingId: booking._id,
     farmerId: req.user._id,
     ownerId: booking.ownerId,
     provider: 'RAZORPAY',
     razorpayOrderId: order.id,
+    razorpayPaymentId: '',
+    razorpaySignature: '',
     amount: amountRupees,
     currency: 'INR',
     status: PAYMENT_STATUS.PENDING,
-    idempotencyKey: `order-${order.id}`,
-  });
+    paidAt: null,
+    idempotencyKey: `booking-order-${booking._id}`,
+  };
+  let payment;
+  if (existingPayment) {
+    payment = await Payment.findOneAndUpdate(
+      { _id: existingPayment._id, status: existingPayment.status },
+      { $set: paymentUpdate, $unset: { receiptNumber: 1 } },
+      { new: true, runValidators: true }
+    );
+    if (!payment) {
+      payment = await Payment.findOne({ bookingId: booking._id, farmerId: req.user._id, status: PAYMENT_STATUS.PENDING })
+        .sort({ updatedAt: -1 });
+    }
+    if (!payment) throw new ApiError(409, 'Payment order changed concurrently. Please retry.');
+  } else {
+    try {
+      payment = await Payment.create(paymentUpdate);
+    } catch (error) {
+      if (error?.code !== 11000) throw error;
+      payment = await Payment.findOne({ bookingId: booking._id, farmerId: req.user._id, status: PAYMENT_STATUS.PENDING })
+        .sort({ updatedAt: -1 });
+      if (!payment) throw error;
+    }
+  }
 
   return sendSuccess(res, {
     statusCode: 201,

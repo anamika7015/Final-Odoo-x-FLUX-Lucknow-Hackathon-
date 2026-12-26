@@ -46,6 +46,10 @@ const AdminFarmersView = lazy(() => import('@/features/admin/AdminPages').then((
 const AdminOperatorsView = lazy(() => import('@/features/admin/AdminPages').then((m) => ({ default: m.AdminOperatorsView })));
 const AdminBookingsView = lazy(() => import('@/features/admin/AdminPages').then((m) => ({ default: m.AdminBookingsView })));
 const AdminPaymentsView = lazy(() => import('@/features/admin/AdminPages').then((m) => ({ default: m.AdminPaymentsView })));
+const AdminReportsPage = lazy(() => import('@/features/admin/AdminPages').then((m) => ({ default: m.AdminReportsPage })));
+const SupportTicketsPage = lazy(() => import('@/features/support/SupportPages').then((m) => ({ default: m.SupportTicketsPage })));
+const CreateSupportTicketPage = lazy(() => import('@/features/support/SupportPages').then((m) => ({ default: m.CreateSupportTicketPage })));
+const SupportTicketDetailPage = lazy(() => import('@/features/support/SupportPages').then((m) => ({ default: m.SupportTicketDetailPage })));
 const DhartiAIWidget = lazy(() => import('@/components/dharti-ai/DhartiAIWidget').then((m) => ({ default: m.DhartiAIWidget })));
 
 function RouteContent({ children }) {
@@ -187,6 +191,9 @@ export default function App() {
         >
           <Route path="/notifications" element={<NotificationsPage />} />
           <Route path="/settings" element={<SettingsPage />} />
+          <Route path="/support" element={<ProtectedRoute allowedRoles={['FARMER', 'OWNER', 'SUPER_ADMIN']}><SupportTicketsPage /></ProtectedRoute>} />
+          <Route path="/support/new" element={<ProtectedRoute allowedRoles={['FARMER', 'OWNER']}><CreateSupportTicketPage /></ProtectedRoute>} />
+          <Route path="/support/:id" element={<ProtectedRoute allowedRoles={['FARMER', 'OWNER', 'SUPER_ADMIN']}><SupportTicketDetailPage /></ProtectedRoute>} />
 
           {/* Farmer */}
           <Route path="/farmer/dashboard" element={<ProtectedRoute allowedRoles={['FARMER', 'SUPER_ADMIN']}><FarmerDashboard /></ProtectedRoute>} />
@@ -233,7 +240,7 @@ export default function App() {
           <Route path="/admin/bookings" element={<ProtectedRoute allowedRoles={['SUPER_ADMIN']}><AdminBookingsView /></ProtectedRoute>} />
           <Route path="/admin/tracking" element={<ProtectedRoute allowedRoles={['SUPER_ADMIN']}><FarmerTrackingPage /></ProtectedRoute>} />
           <Route path="/admin/payments" element={<ProtectedRoute allowedRoles={['SUPER_ADMIN']}><AdminPaymentsView /></ProtectedRoute>} />
-          <Route path="/admin/reports" element={<ProtectedRoute allowedRoles={['SUPER_ADMIN']}><AdminDashboard /></ProtectedRoute>} />
+          <Route path="/admin/reports" element={<ProtectedRoute allowedRoles={['SUPER_ADMIN']}><AdminReportsPage /></ProtectedRoute>} />
         </Route>
 
         <Route path="*" element={<Navigate to="/" replace />} />

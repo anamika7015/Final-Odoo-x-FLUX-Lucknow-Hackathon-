@@ -11,6 +11,7 @@ const paymentSchema = new mongoose.Schema(
     razorpayPaymentId: { type: String, trim: true },
     razorpaySignature: { type: String, trim: true, select: false },
     amount: { type: Number, required: true, min: 0 },
+    platformCommission: { type: Number, min: 0, default: 0 },
     currency: { type: String, default: 'INR' },
     status: {
       type: String,

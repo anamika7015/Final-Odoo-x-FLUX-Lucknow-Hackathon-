@@ -16,12 +16,17 @@ import {
 import { assertCouponApplies } from '../src/services/coupon.service.js';
 import { returnReminderIdempotencyKey } from '../src/jobs/scheduler.js';
 import { isValidLocationPayload } from '../src/services/tracking.service.js';
+import { getPaymentFinancials, dedupeCapturedPayments } from '../src/services/financial.service.js';
+import { getOwnerProfileCompletion } from '../src/services/owner-profile.service.js';
 import { decryptText, encryptText, maskAccountNumber } from '../src/utils/crypto.js';
 import {
   adminEquipmentCreateSchema,
+  currentLocationSchema,
   equipmentCreateSchema,
   farmerProfileSchema,
   ownerOnboardingSchema,
+  supportMessageSchema,
+  supportTicketCreateSchema,
 } from '../src/validators/index.js';
 
 describe('Dharti Agri Rental — Core Business Logic & Security', () => {
@@ -256,6 +261,66 @@ describe('Dharti Agri Rental — Core Business Logic & Security', () => {
     expect(ownerOnboardingSchema.safeParse({ phone: '12345' }).success).toBe(false);
   });
 
+  test('requires a complete rental owner contact and address before equipment listings', () => {
+    const profile = {
+      businessDetails: { businessName: 'Dharti Rentals' },
+      address: {
+        street: '12 Farm Road',
+        village: 'Sehore',
+        district: 'Sehore',
+        state: 'Madhya Pradesh',
+        pincode: '466001',
+      },
+    };
+    expect(getOwnerProfileCompletion(profile, { phone: '9876543210' }).isComplete).toBe(true);
+    expect(getOwnerProfileCompletion(profile, {}).missing).toContain('contact number');
+    expect(getOwnerProfileCompletion({ ...profile, address: { ...profile.address, pincode: '' } }, { phone: '9876543210' }).missing)
+      .toContain('6-digit pincode');
+  });
+
+  test('calculates owner earnings after refunds and configured commission without counting duplicate booking payments', () => {
+    const paid = {
+      _id: 'payment-1',
+      bookingId: { _id: 'booking-1', bookingStatus: 'COMPLETED' },
+      amount: 1000,
+      platformCommission: 100,
+      status: 'PARTIALLY_REFUNDED',
+      refundDetails: { amount: 150 },
+      paidAt: new Date('2027-01-02T10:00:00Z'),
+    };
+    expect(getPaymentFinancials(paid)).toMatchObject({
+      gross: 1000,
+      refunded: 150,
+      collected: 850,
+      commission: 100,
+      ownerNet: 750,
+    });
+    expect(getPaymentFinancials({ ...paid, status: 'REFUND_PENDING' })).toMatchObject({
+      pendingRefund: 150,
+      collected: 1000,
+      ownerNet: 0,
+    });
+    expect(getPaymentFinancials({ ...paid, bookingId: { bookingStatus: 'CANCELLED' } }).ownerNet).toBe(0);
+    const duplicates = [
+      { ...paid, _id: 'payment-old', status: 'PAID', paidAt: new Date('2027-01-01T10:00:00Z') },
+      paid,
+      { ...paid, _id: 'pending', status: 'PENDING', paidAt: null },
+    ];
+    expect(dedupeCapturedPayments(duplicates).map(({ _id }) => _id)).toEqual(['payment-1']);
+  });
+
+  test('validates location sync and keeps the support internal-note flag boolean-safe', () => {
+    expect(currentLocationSchema.safeParse({ lat: '22.7', lng: '75.8', accuracy: '15' }).success).toBe(true);
+    expect(currentLocationSchema.safeParse({ lat: 91, lng: 75.8, accuracy: 10 }).success).toBe(false);
+    expect(supportMessageSchema.parse({ message: 'Please help', isInternalNote: 'false' }).isInternalNote).toBe(false);
+    expect(supportMessageSchema.parse({ message: 'Staff note', isInternalNote: 'true' }).isInternalNote).toBe(true);
+    expect(supportTicketCreateSchema.safeParse({
+      subject: 'Payment issue',
+      category: 'PAYMENT',
+      description: 'I need help with the payment for my booking.',
+    }).success).toBe(true);
+  });
+
   test('does not coerce empty profile coordinates to zero and rejects incomplete coordinate pairs', () => {
     const farmer = farmerProfileSchema.safeParse({ lat: '', lng: '' });
     const owner = ownerOnboardingSchema.safeParse({ address: { lat: '', lng: '' } });
@@ -296,6 +361,13 @@ describe('Dharti Agri Rental — API Smoke & Auth Guards', () => {
     const returnConfirmation = await request(app).patch('/api/v1/bookings/507f1f77bcf86cd799439011/return');
     expect(tracking.status).toBe(401);
     expect(returnConfirmation.status).toBe(401);
+  });
+
+  test('support tickets and current location reject unauthenticated access', async () => {
+    const tickets = await request(app).get('/api/v1/support/tickets');
+    const location = await request(app).patch('/api/v1/location/current').send({ lat: 22.7, lng: 75.8, accuracy: 10 });
+    expect(tickets.status).toBe(401);
+    expect(location.status).toBe(401);
   });
 
   test('GET /api/v1/unknown-route returns 404 JSON', async () => {

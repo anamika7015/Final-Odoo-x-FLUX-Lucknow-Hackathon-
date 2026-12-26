@@ -39,11 +39,13 @@ export function AdminDashboard() {
     <div className="space-y-6">
       <PageHeader title="Super Admin Dashboard" description="Platform-wide monitoring, owner management, equipment approvals, and revenue." />
 
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <StatCard title="Platform Revenue" value={formatCurrency(s.totalRevenue)} subtitle={`${s.totalPayments || 0} paid transactions`} icon={CreditCard} tone="green" />
-        <StatCard title="Total Users" value={(s.totalFarmers || 0) + (s.totalOwners || 0) + (s.totalOperators || 0)} subtitle={`${s.totalFarmers || 0} farmers • ${s.totalOwners || 0} owners`} icon={Users} tone="green" />
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
+        <StatCard title="Platform Commission" value={formatCurrency(s.totalRevenue)} subtitle="Configured commission only" icon={CreditCard} tone="green" />
+        <StatCard title="Gross Rental Volume" value={formatCurrency(s.grossRentalVolume)} subtitle={`${s.totalPayments || 0} unique paid bookings`} icon={Wallet} tone="earth" />
+        <StatCard title="Owner Earnings" value={formatCurrency(s.ownerEarnings)} subtitle={`Refunds: ${formatCurrency(s.totalRefunds)} • Pending: ${formatCurrency(s.pendingRefunds)}`} icon={Building2} tone="green" />
+        <StatCard title="Total Users" value={(s.totalFarmers || 0) + (s.totalOwners || 0) + (s.totalOperators || 0)} subtitle={`${s.totalFarmers || 0} farmers • ${s.totalOwners || 0} owners • ${s.totalOperators || 0} operators`} icon={Users} tone="green" />
         <StatCard title="Equipment Listings" value={s.totalEquipment || 0} subtitle={`${s.pendingEquipment || 0} pending approval`} icon={Tractor} tone="earth" />
-        <StatCard title="Platform Bookings" value={s.totalBookings || 0} subtitle={`${s.pendingEquipment || 0} listings awaiting review`} icon={CalendarCheck} tone="neutral" />
+        <StatCard title="Platform Bookings" value={s.totalBookings || 0} subtitle="All booking statuses" icon={CalendarCheck} tone="neutral" />
       </div>
 
       <div className="card p-5">
@@ -468,5 +470,107 @@ export function AdminOperatorsView() {
         { label: 'Next booking', render: (row) => row.nextBookingStart ? formatDateTime(row.nextBookingStart) : '—' },
       ]}
     />
+  );
+}
+
+export function AdminReportsPage() {
+  const [form, setForm] = useState({
+    from: '',
+    to: '',
+    ownerId: '',
+    farmerId: '',
+    bookingStatus: '',
+    paymentStatus: '',
+    state: '',
+    district: '',
+  });
+  const [filters, setFilters] = useState({});
+  const { data: ownersData } = useQuery({
+    queryKey: ['admin-report-owners'],
+    queryFn: async () => (await api.get('/admin/owners', { params: { limit: 100 } })).data.data,
+  });
+  const { data: farmers = [] } = useQuery({
+    queryKey: ['admin-report-farmers'],
+    queryFn: async () => (await api.get('/admin/farmers')).data.data,
+  });
+  const { data, isLoading, isError } = useQuery({
+    queryKey: ['admin-reports', filters],
+    queryFn: async () => (await api.get('/admin/reports', { params: filters })).data.data,
+  });
+
+  const owners = ownersData?.owners || [];
+  const summary = data?.summary || {};
+  const inputClass = 'input-field mt-1';
+  return (
+    <div className="space-y-5">
+      <PageHeader title="Platform Reports" description="Analyze booking activity, regional demand, payment collection, refunds and owner earnings." />
+      <form className="card grid gap-3 p-4 sm:grid-cols-2 lg:grid-cols-4" onSubmit={(event) => {
+        event.preventDefault();
+        setFilters(Object.fromEntries(Object.entries(form).filter(([, value]) => value)));
+      }}>
+        <label className="text-xs font-semibold">From date<input type="date" className={inputClass} value={form.from} onChange={(event) => setForm({ ...form, from: event.target.value })} /></label>
+        <label className="text-xs font-semibold">To date<input type="date" className={inputClass} value={form.to} onChange={(event) => setForm({ ...form, to: event.target.value })} /></label>
+        <label className="text-xs font-semibold">Rental owner
+          <select className={inputClass} value={form.ownerId} onChange={(event) => setForm({ ...form, ownerId: event.target.value })}>
+            <option value="">All owners</option>{owners.map((owner) => <option key={owner.userId?._id} value={owner.userId?._id}>{owner.businessDetails?.businessName || owner.userId?.name}</option>)}
+          </select>
+        </label>
+        <label className="text-xs font-semibold">Farmer
+          <select className={inputClass} value={form.farmerId} onChange={(event) => setForm({ ...form, farmerId: event.target.value })}>
+            <option value="">All farmers</option>{farmers.map((farmer) => <option key={farmer._id} value={farmer._id}>{farmer.name}</option>)}
+          </select>
+        </label>
+        <label className="text-xs font-semibold">Booking status
+          <select className={inputClass} value={form.bookingStatus} onChange={(event) => setForm({ ...form, bookingStatus: event.target.value })}>
+            <option value="">All statuses</option>{['PENDING_PAYMENT', 'CONFIRMED', 'READY', 'ON_THE_WAY', 'IN_PROGRESS', 'RETURN_PENDING', 'OVERDUE', 'RETURNED', 'INSPECTION_PENDING', 'COMPLETED', 'CANCELLED', 'EXPIRED'].map((value) => <option key={value}>{value}</option>)}
+          </select>
+        </label>
+        <label className="text-xs font-semibold">Payment status
+          <select className={inputClass} value={form.paymentStatus} onChange={(event) => setForm({ ...form, paymentStatus: event.target.value })}>
+            <option value="">All payment statuses</option>{['PENDING', 'PAID', 'FAILED', 'REFUND_PENDING', 'REFUNDED', 'PARTIALLY_REFUNDED'].map((value) => <option key={value}>{value}</option>)}
+          </select>
+        </label>
+        <label className="text-xs font-semibold">State<input className={inputClass} value={form.state} onChange={(event) => setForm({ ...form, state: event.target.value })} /></label>
+        <label className="text-xs font-semibold">District<input className={inputClass} value={form.district} onChange={(event) => setForm({ ...form, district: event.target.value })} /></label>
+        <button type="submit" className="btn-primary sm:col-span-2 lg:col-span-4">Apply report filters</button>
+      </form>
+
+      {isLoading ? <LoadingSkeleton rows={5} /> : isError ? (
+        <div role="alert" className="card p-5 text-sm text-red-700">Could not load reports for the selected filters.</div>
+      ) : (
+        <>
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            <StatCard title="Gross Rental Volume" value={formatCurrency(summary.grossRentalVolume)} subtitle={`${summary.successfulPayments || 0} unique paid bookings`} icon={CreditCard} tone="green" />
+            <StatCard title="Refunds" value={formatCurrency(summary.totalRefunds)} subtitle={`Pending refund: ${formatCurrency(summary.pendingRefunds)}`} icon={CreditCard} tone="warning" />
+            <StatCard title="Net Collected" value={formatCurrency(summary.netCustomerPayments)} subtitle="After completed refunds" icon={Wallet} tone="green" />
+            <StatCard title="Owner Earnings" value={formatCurrency(summary.ownerEarnings)} subtitle="After refunds and configured commission" icon={Building2} tone="earth" />
+            <StatCard title="Platform Commission" value={formatCurrency(summary.platformCommission)} subtitle="No commission rate is configured by default" icon={CreditCard} tone="neutral" />
+            <StatCard title="Bookings" value={summary.bookings || 0} subtitle="Matching the selected booking filters" icon={CalendarCheck} tone="earth" />
+          </div>
+          <div className="grid gap-4 lg:grid-cols-2">
+            <ReportTable title="Bookings by status" rows={data.bookingsByStatus || []} columns={[['Status', (row) => row._id], ['Count', (row) => row.count]]} />
+            <ReportTable title="Payment attempts by status" rows={data.paymentsByStatus || []} columns={[['Status', (row) => row._id], ['Count', (row) => row.count], ['Gross amount', (row) => formatCurrency(row.amount)]]} />
+            <ReportTable title="Bookings by state and district" rows={data.bookingsByRegion || []} columns={[['State', (row) => row._id?.state || '—'], ['District', (row) => row._id?.district || '—'], ['Count', (row) => row.count]]} />
+            <ReportTable title="Top owners by gross paid volume" rows={data.topOwners || []} columns={[['Owner', (row) => row.ownerName || 'Deleted owner'], ['Bookings', (row) => row.bookingCount], ['Gross volume', (row) => formatCurrency(row.grossAmount)]]} />
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+function ReportTable({ title, rows, columns }) {
+  return (
+    <section className="card overflow-hidden">
+      <h2 className="border-b border-[#E3E9E1] px-4 py-3 text-sm font-bold text-[#17221A]">{title}</h2>
+      {rows.length ? (
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-xs">
+            <thead className="bg-[#F8FAF6] text-[#647067]"><tr>{columns.map(([label]) => <th key={label} className="px-4 py-2">{label}</th>)}</tr></thead>
+            <tbody className="divide-y divide-[#E3E9E1]">{rows.map((row, index) => <tr key={row._id || index}>{columns.map(([label, render]) => <td key={label} className="px-4 py-2.5">{render(row)}</td>)}</tr>)}</tbody>
+          </table>
+        </div>
+      ) : <p className="p-4 text-sm text-[#647067]">No matching records.</p>}
+    </section>
   );
 }

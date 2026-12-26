@@ -12,6 +12,7 @@ import {
   Fuel,
   History,
   LayoutDashboard,
+  LifeBuoy,
   LogOut,
   MapPin,
   Navigation,
@@ -42,6 +43,7 @@ const MENUS = {
     { to: '/farmer/fields', label: 'My Fields', icon: MapPin },
     { to: '/farmer/payments', label: 'Payments', icon: CreditCard },
     { to: '/notifications', label: 'Notifications', icon: Bell },
+    { to: '/support', label: 'Support', icon: LifeBuoy },
     { to: '/farmer/profile', label: 'Profile', icon: User },
     { to: '/settings', label: 'Settings', icon: Settings },
   ],
@@ -59,6 +61,7 @@ const MENUS = {
     { to: '/owner/expenses', label: 'Expenses', icon: Fuel },
     { to: '/owner/earnings', label: 'Earnings', icon: Wallet },
     { to: '/notifications', label: 'Notifications', icon: Bell },
+    { to: '/support', label: 'Support', icon: LifeBuoy },
   ],
   OPERATOR: [
     { to: '/operator/dashboard', label: 'Dashboard', icon: LayoutDashboard },
@@ -81,6 +84,7 @@ const MENUS = {
     { to: '/admin/tracking', label: 'Live Tracking', icon: Navigation },
     { to: '/admin/payments', label: 'Payments', icon: CreditCard },
     { to: '/admin/reports', label: 'Reports', icon: BarChart3 },
+    { to: '/support', label: 'Support Tickets', icon: LifeBuoy },
     { to: '/settings', label: 'Settings', icon: Settings },
   ],
 };

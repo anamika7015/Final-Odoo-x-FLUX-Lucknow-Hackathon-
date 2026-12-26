@@ -91,10 +91,11 @@ export function OwnerEarningsPage() {
 
   return (
     <div className="space-y-6">
-      <PageHeader title="Earnings & Payouts" description="Track received rental payments and payout settlement status." />
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-        <StatCard title="Total Paid Revenue" value={formatCurrency(data?.totalPaid)} icon={Wallet} tone="green" />
+      <PageHeader title="Earnings & Payouts" description="Track owner net earnings, refunds and payout settlement status." />
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+        <StatCard title="Owner Net Earnings" value={formatCurrency(data?.totalPaid)} icon={Wallet} tone="green" />
         <StatCard title="Pending Payout" value={formatCurrency(data?.pendingPayout)} icon={Wallet} tone="warning" />
+        <StatCard title="Refunds / Pending" value={`${formatCurrency(data?.totalRefunds)} / ${formatCurrency(data?.pendingRefunds)}`} icon={Wallet} tone="earth" />
       </div>
       <div className="card overflow-x-auto">
         <table className="w-full text-left text-sm">
@@ -103,6 +104,8 @@ export function OwnerEarningsPage() {
               <th className="px-4 py-3">Booking</th>
               <th className="px-4 py-3">Farmer</th>
               <th className="px-4 py-3">Amount</th>
+              <th className="px-4 py-3">Refund</th>
+              <th className="px-4 py-3">Owner net</th>
               <th className="px-4 py-3">Payment</th>
               <th className="px-4 py-3">Payout</th>
             </tr>
@@ -112,8 +115,13 @@ export function OwnerEarningsPage() {
               <tr key={p._id}>
                 <td className="px-4 py-3 font-mono text-xs">{p.bookingId?.bookingNumber}</td>
                 <td className="px-4 py-3">{p.farmerId?.name}</td>
-                <td className="px-4 py-3 font-bold text-[#287A3D]">{formatCurrency(p.amount)}</td>
-                <td className="px-4 py-3"><StatusBadge status={p.status} /></td>
+                <td className="px-4 py-3">{formatCurrency(p.amount)}</td>
+                <td className="px-4 py-3">{formatCurrency(p.financials?.refunded)}</td>
+                <td className="px-4 py-3 font-bold text-[#287A3D]">{formatCurrency(p.financials?.ownerNet)}</td>
+                <td className="px-4 py-3">
+                  <StatusBadge status={p.status} />
+                  {p.duplicateCapture && <span className="mt-1 block text-[10px] text-amber-700">Duplicate capture; excluded from totals</span>}
+                </td>
                 <td className="px-4 py-3"><StatusBadge status={p.payoutStatus} /></td>
               </tr>
             ))}

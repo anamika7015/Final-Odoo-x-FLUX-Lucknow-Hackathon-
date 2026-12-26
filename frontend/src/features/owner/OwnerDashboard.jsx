@@ -39,8 +39,10 @@ export function OwnerDashboard() {
         }
       />
 
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
         <StatCard title="Total Earnings" value={formatCurrency(stats.totalEarnings)} subtitle={`Pending payout: ${formatCurrency(stats.pendingPayouts)}`} icon={Wallet} tone="green" />
+        <StatCard title="Today's Earnings" value={formatCurrency(stats.todayEarnings)} subtitle="After refunds and commission" icon={Wallet} tone="green" />
+        <StatCard title="This Month" value={formatCurrency(stats.monthlyEarnings)} subtitle={`Refunds ${formatCurrency(stats.totalRefunds)} • Pending ${formatCurrency(stats.pendingRefunds)}`} icon={Wallet} tone="earth" />
         <StatCard title="Equipment Units" value={`${stats.availableUnits || 0} / ${stats.totalUnits || 0}`} subtitle={`${stats.totalListings || 0} listings • ${stats.utilizationPercent || 0}% utilized`} icon={Tractor} tone="green" />
         <StatCard title="Active Rentals" value={stats.activeRentals || 0} subtitle={`${stats.upcomingBookings || 0} upcoming`} icon={CalendarCheck} tone="earth" />
         <StatCard title="Overdue Equipment" value={stats.overdueEquipment || 0} subtitle={`${stats.activeOperators || 0} active operators`} icon={AlertTriangle} tone={stats.overdueEquipment > 0 ? 'danger' : 'neutral'} />
@@ -78,6 +80,10 @@ export function OwnerDashboard() {
           <div className="rounded-lg bg-white p-3.5 border border-[#E3E9E1] flex justify-between">
             <span className="text-sm text-[#647067]">Pending Returns</span>
             <span className="font-bold text-[#A66B3F]">{stats.pendingReturns || 0}</span>
+          </div>
+          <div className="rounded-lg bg-white p-3.5 border border-[#E3E9E1] flex justify-between">
+            <span className="text-sm text-[#647067]">Configured platform commission</span>
+            <span className="font-bold text-[#17221A]">{formatCurrency(stats.platformCommission)}</span>
           </div>
         </div>
       </div>

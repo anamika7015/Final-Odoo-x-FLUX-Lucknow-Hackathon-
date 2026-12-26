@@ -309,6 +309,8 @@ export function OwnerOnboardingPage() {
           <dl className="space-y-3 text-sm">
             <ProfileRow label="Address" value={[ownerAddress.street, ownerAddress.village].filter(Boolean).join(', ')} />
             <ProfileRow label="District / State" value={[ownerAddress.district, ownerAddress.state, ownerAddress.pincode].filter(Boolean).join(', ')} />
+            <ProfileRow label="Last synchronized current location" value={profile?.currentLocation?.address?.formatted} />
+            <ProfileRow label="Location updated" value={profile?.currentLocation?.capturedAt ? formatDateTime(profile.currentLocation.capturedAt) : ''} />
             <ProfileRow label="Service radius" value={ownerAddress.serviceRadiusKm ? `${ownerAddress.serviceRadiusKm} km` : ''} />
             <ProfileRow label="Map coordinates" value={ownerAddress.locationCaptured && ownerAddress.location?.coordinates?.length === 2 ? `${ownerAddress.location.coordinates[1]}, ${ownerAddress.location.coordinates[0]}` : ''} />
             <ProfileRow
@@ -374,7 +376,7 @@ export function OwnerOnboardingPage() {
                 <h3 className="sm:col-span-2 font-bold text-[#17221A]">Personal & Business</h3>
                 <TextInput label="Full name" required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
                 <TextInput label="Email address" type="email" value={user.email} readOnly />
-                <TextInput label="Phone number" value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} />
+                <TextInput label="Phone number" required value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} />
                 <TextInput label="Alternate phone" value={form.alternatePhone} onChange={(e) => setForm({ ...form, alternatePhone: e.target.value })} />
                 <TextInput label="Business name" required value={form.businessDetails.businessName} onChange={(e) => setForm({ ...form, businessDetails: { ...form.businessDetails, businessName: e.target.value } })} />
                 <TextInput label="Legal business name" value={form.businessDetails.legalBusinessName} onChange={(e) => setForm({ ...form, businessDetails: { ...form.businessDetails, legalBusinessName: e.target.value } })} />
@@ -404,13 +406,33 @@ export function OwnerOnboardingPage() {
                       }
                       setLocating(true);
                       navigator.geolocation.getCurrentPosition(
-                        ({ coords }) => {
-                          setForm((current) => ({
-                            ...current,
-                            address: { ...current.address, lat: coords.latitude, lng: coords.longitude },
-                          }));
-                          setLocating(false);
-                          toast.success('Current location captured');
+                        async ({ coords }) => {
+                          try {
+                            const response = await api.patch('/location/current', {
+                              lat: coords.latitude,
+                              lng: coords.longitude,
+                              accuracy: coords.accuracy,
+                            });
+                            const detected = response.data.data.address || {};
+                            setForm((current) => ({
+                              ...current,
+                              address: {
+                                ...current.address,
+                                lat: coords.latitude,
+                                lng: coords.longitude,
+                                street: detected.formatted || current.address.street,
+                                village: detected.village || current.address.village,
+                                district: detected.district || current.address.district,
+                                state: detected.state || current.address.state,
+                                pincode: detected.pincode || current.address.pincode,
+                              },
+                            }));
+                            toast.success(detected.formatted ? `Address detected: ${detected.formatted}` : 'Current location synchronized');
+                          } catch (error) {
+                            toast.error(error.response?.data?.message || 'Location was detected but address could not be synchronized');
+                          } finally {
+                            setLocating(false);
+                          }
                         },
                         (error) => {
                           setLocating(false);
@@ -426,11 +448,11 @@ export function OwnerOnboardingPage() {
                     <LocateFixed className="h-4 w-4" /> {locating ? 'Detecting…' : 'Use current location'}
                   </button>
                 </div>
-                <TextInput label="Street address" value={form.address.street} onChange={(e) => updateAddressField('street', e.target.value)} />
-                <TextInput label="Village / city" value={form.address.village} onChange={(e) => updateAddressField('village', e.target.value)} />
+                <TextInput label="Street address" required value={form.address.street} onChange={(e) => updateAddressField('street', e.target.value)} />
+                <TextInput label="Village / city" required value={form.address.village} onChange={(e) => updateAddressField('village', e.target.value)} />
                 <TextInput label="District" required value={form.address.district} onChange={(e) => updateAddressField('district', e.target.value)} />
                 <TextInput label="State" required value={form.address.state} onChange={(e) => updateAddressField('state', e.target.value)} />
-                <TextInput label="Pincode" value={form.address.pincode} onChange={(e) => updateAddressField('pincode', e.target.value)} />
+                <TextInput label="Pincode" required pattern="\d{6}" value={form.address.pincode} onChange={(e) => updateAddressField('pincode', e.target.value)} />
                 <TextInput label="Google Maps link" type="url" value={form.address.googleMapsLink} onChange={(e) => updateAddressField('googleMapsLink', e.target.value)} />
                 <TextInput label="Latitude" type="number" step="any" min="-90" max="90" value={form.address.lat} onChange={(e) => setForm({ ...form, address: { ...form.address, lat: e.target.value } })} />
                 <TextInput label="Longitude" type="number" step="any" min="-180" max="180" value={form.address.lng} onChange={(e) => setForm({ ...form, address: { ...form.address, lng: e.target.value } })} />

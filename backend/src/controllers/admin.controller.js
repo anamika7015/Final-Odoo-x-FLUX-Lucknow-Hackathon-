@@ -1,3 +1,4 @@
+import mongoose from 'mongoose';
 import {
   ACTIVE_HOLD_STATUSES,
   ACCOUNT_STATUS,
@@ -35,6 +36,8 @@ import { createNotification } from '../services/notification.service.js';
 import { enrichOperatorAvailability } from '../services/operator.service.js';
 import { findNextAvailableDate, getMaintenanceInterval } from '../services/booking.service.js';
 import { addEquipmentImages, removeEquipmentImage } from '../services/equipment-image.service.js';
+import { getOwnerProfileCompletion } from '../services/owner-profile.service.js';
+import { dedupeCapturedPayments, getPaymentFinancials } from '../services/financial.service.js';
 import { broadcastAvailabilityUpdate } from '../services/realtime.service.js';
 import { generateCode } from '../utils/crypto.js';
 import { ApiError, asyncHandler, sendSuccess } from '../utils/api.js';
@@ -47,7 +50,7 @@ export const getAdminDashboard = asyncHandler(async (_req, res) => {
     totalEquipment,
     totalBookings,
     pendingEquipment,
-    paidPayments,
+    capturedPayments,
     recentBookings,
     auditLogs,
   ] = await Promise.all([
@@ -57,7 +60,9 @@ export const getAdminDashboard = asyncHandler(async (_req, res) => {
     EquipmentListing.countDocuments(),
     Booking.countDocuments(),
     EquipmentListing.countDocuments({ status: EQUIPMENT_STATUS.PENDING_APPROVAL }),
-    Payment.find({ status: PAYMENT_STATUS.PAID }).select('amount paidAt createdAt').lean(),
+    Payment.find({
+      status: { $in: [PAYMENT_STATUS.PAID, PAYMENT_STATUS.PARTIALLY_REFUNDED, PAYMENT_STATUS.REFUNDED, PAYMENT_STATUS.REFUND_PENDING] },
+    }).select('bookingId status amount platformCommission refundDetails paidAt createdAt').populate('bookingId', 'bookingStatus').lean(),
     Booking.find()
       .populate('equipmentId', 'name')
       .populate('farmerId', 'name')
@@ -68,7 +73,14 @@ export const getAdminDashboard = asyncHandler(async (_req, res) => {
     AuditLog.find().populate('actorId', 'name role').sort({ createdAt: -1 }).limit(12).lean(),
   ]);
 
-  const totalRevenue = paidPayments.reduce((s, p) => s + Number(p.amount || 0), 0);
+  const uniquePayments = dedupeCapturedPayments(capturedPayments);
+  const financials = uniquePayments.map(getPaymentFinancials);
+  const grossRentalVolume = financials.reduce((sum, entry) => sum + entry.gross, 0);
+  const totalRefunds = financials.reduce((sum, entry) => sum + entry.refunded, 0);
+  const pendingRefunds = financials.reduce((sum, entry) => sum + entry.pendingRefund, 0);
+  const totalRevenue = financials.reduce((sum, entry) => sum + entry.commission, 0);
+  const ownerEarnings = financials.reduce((sum, entry) => sum + entry.ownerNet, 0);
+  const netCustomerPayments = financials.reduce((sum, entry) => sum + entry.collected, 0);
 
   return sendSuccess(res, {
     message: 'Admin dashboard fetched',
@@ -79,8 +91,14 @@ export const getAdminDashboard = asyncHandler(async (_req, res) => {
         totalOperators,
         totalEquipment,
         totalBookings,
-        totalPayments: paidPayments.length,
+        totalPayments: uniquePayments.length,
         totalRevenue,
+        grossRentalVolume,
+        netCustomerPayments,
+        ownerEarnings,
+        totalRefunds,
+        pendingRefunds,
+        platformCommission: totalRevenue,
         pendingEquipment,
       },
       recentBookings,
@@ -105,7 +123,6 @@ export const listOwners = asyncHandler(async (req, res) => {
     if (!Object.values(ACCOUNT_STATUS).includes(status)) throw new ApiError(400, 'Invalid account status');
     userFilter.accountStatus = status;
   }
-
   const escapedSearch = String(search).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   if (escapedSearch) {
     const matcher = new RegExp(escapedSearch, 'i');
@@ -181,12 +198,16 @@ const auditAdminAction = (req, { action, resourceType, resourceId, metadata = {}
 export const createAdminListing = asyncHandler(async (req, res) => {
   const { ownerId, categoryId, location: submittedLocation = {}, pricing, initialUnits, ...fields } = req.body;
   const [owner, ownerProfile, category] = await Promise.all([
-    User.findOne({ _id: ownerId, role: ROLES.OWNER, accountStatus: ACCOUNT_STATUS.ACTIVE }).select('_id').lean(),
-    OwnerProfile.findOne({ userId: ownerId }).select('address').lean(),
+    User.findOne({ _id: ownerId, role: ROLES.OWNER, accountStatus: ACCOUNT_STATUS.ACTIVE }).select('_id phone').lean(),
+    OwnerProfile.findOne({ userId: ownerId }).select('businessDetails address').lean(),
     EquipmentCategory.findOne({ _id: categoryId, isActive: true }).select('_id').lean(),
   ]);
   if (!owner) throw new ApiError(400, 'Select an active rental owner');
   if (!ownerProfile) throw new ApiError(400, 'The selected owner must complete a business profile first');
+  const completion = getOwnerProfileCompletion(ownerProfile, owner);
+  if (!completion.isComplete) {
+    throw new ApiError(400, `The selected owner must complete their business profile. Missing: ${completion.missing.join(', ')}`);
+  }
   if (!category) throw new ApiError(400, 'Select an active equipment category');
   if ((submittedLocation.lat === undefined) !== (submittedLocation.lng === undefined)) {
     throw new ApiError(400, 'Provide both latitude and longitude');
@@ -371,6 +392,18 @@ export const deleteAdminListing = asyncHandler(async (req, res) => {
 
 export const deleteOwner = asyncHandler(async (req, res) => {
   const { owner, user } = await getOwnerProfileAndUser(req.params.id);
+  if (user.accountStatus !== ACCOUNT_STATUS.SUSPENDED) {
+    throw new ApiError(409, 'Suspend this owner account before permanent deletion');
+  }
+  const historyExists = await Promise.all([
+    Booking.exists({ ownerId: user._id }).then(Boolean),
+    Payment.exists({ ownerId: user._id }).then(Boolean),
+    DepositTransaction.exists({ ownerId: user._id }).then(Boolean),
+  ]);
+  const hasFinancialOrBookingHistory = historyExists.some(Boolean);
+  if (hasFinancialOrBookingHistory) {
+    throw new ApiError(409, 'This owner has booking or payment history. Suspend the account instead to preserve platform records.');
+  }
   const listings = await EquipmentListing.find({ ownerId: user._id }).select('images').lean();
   const listingIds = listings.map(({ _id }) => _id);
   const activeBooking = await Booking.exists({
@@ -437,9 +470,6 @@ export const deleteOwner = asyncHandler(async (req, res) => {
           { $unset: { equipmentId: 1, equipmentUnitId: 1 } }
         )]
       : []),
-    Booking.updateMany({ ownerId: user._id }, { $unset: { ownerId: 1 } }),
-    Payment.updateMany({ ownerId: user._id }, { $unset: { ownerId: 1 } }),
-    DepositTransaction.updateMany({ ownerId: user._id }, { $unset: { ownerId: 1 } }),
   ];
   await Promise.all(deletions);
   await auditAdminAction(req, {
@@ -650,18 +680,236 @@ export const updateUserStatus = asyncHandler(async (req, res) => {
   return sendSuccess(res, { message: 'User status updated', data: user });
 });
 
-export const getAdminReports = asyncHandler(async (_req, res) => {
-  const [revenueByStatus, bookingsByStatus] = await Promise.all([
-    Payment.aggregate([
-      { $group: { _id: '$status', totalAmount: { $sum: '$amount' }, count: { $sum: 1 } } },
-    ]),
-    Booking.aggregate([
-      { $group: { _id: '$bookingStatus', count: { $sum: 1 } } },
-    ]),
-  ]);
+function reportDate(value, isEnd = false) {
+  if (!value) return null;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    const [year, month, day] = value.split('-').map(Number);
+    const calendarDate = new Date(Date.UTC(year, month - 1, day));
+    if (
+      calendarDate.getUTCFullYear() !== year ||
+      calendarDate.getUTCMonth() !== month - 1 ||
+      calendarDate.getUTCDate() !== day
+    ) throw new ApiError(400, 'Report date filters must be valid calendar dates');
+    const date = new Date(`${value}T00:00:00+05:30`);
+    if (isEnd) date.setTime(date.getTime() + 24 * 60 * 60 * 1000);
+    return date;
+  }
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) throw new ApiError(400, 'Report date filters must be valid dates');
+  return date;
+}
 
+function escapedRegex(value) {
+  return new RegExp(String(value).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+}
+
+export const getAdminReports = asyncHandler(async (req, res) => {
+  const { from, to, ownerId, farmerId, bookingStatus, paymentStatus, state, district } = req.query;
+  const fromDate = reportDate(from);
+  const toDate = reportDate(to, true);
+  if (fromDate && toDate && fromDate >= toDate) throw new ApiError(400, 'The report start date must be before its end date');
+  for (const [label, value] of [['owner', ownerId], ['farmer', farmerId]]) {
+    if (value && !mongoose.isValidObjectId(value)) throw new ApiError(400, `The ${label} filter is invalid`);
+  }
+  if (bookingStatus && !Object.values(BOOKING_STATUS).includes(bookingStatus)) {
+    throw new ApiError(400, 'Invalid booking status filter');
+  }
+  if (paymentStatus && !Object.values(PAYMENT_STATUS).includes(paymentStatus)) {
+    throw new ApiError(400, 'Invalid payment status filter');
+  }
+
+  const bookingMatch = {};
+  if (ownerId) bookingMatch.ownerId = new mongoose.Types.ObjectId(ownerId);
+  if (farmerId) bookingMatch.farmerId = new mongoose.Types.ObjectId(farmerId);
+  if (bookingStatus) bookingMatch.bookingStatus = bookingStatus;
+  if (fromDate || toDate) {
+    bookingMatch.createdAt = {
+      ...(fromDate ? { $gte: fromDate } : {}),
+      ...(toDate ? { $lt: toDate } : {}),
+    };
+  }
+  if (state) bookingMatch['equipmentLocation.address.state'] = escapedRegex(state);
+  if (district) bookingMatch['equipmentLocation.address.district'] = escapedRegex(district);
+  const paymentBookingMatch = { ...bookingMatch };
+  delete paymentBookingMatch.createdAt;
+
+  const paymentMatch = {};
+  if (ownerId) paymentMatch.ownerId = new mongoose.Types.ObjectId(ownerId);
+  if (farmerId) paymentMatch.farmerId = new mongoose.Types.ObjectId(farmerId);
+  if (paymentStatus) paymentMatch.status = paymentStatus;
+  if (fromDate || toDate) {
+    paymentMatch.paidAt = {
+      ...(fromDate ? { $gte: fromDate } : {}),
+      ...(toDate ? { $lt: toDate } : {}),
+    };
+  }
+
+  const paymentPipeline = [
+    { $match: paymentMatch },
+    {
+      $lookup: {
+        from: Booking.collection.name,
+        localField: 'bookingId',
+        foreignField: '_id',
+        as: 'booking',
+      },
+    },
+    { $unwind: '$booking' },
+    {
+      $match: Object.fromEntries(
+        Object.entries(paymentBookingMatch).map(([key, value]) => [`booking.${key}`, value])
+      ),
+    },
+    {
+      $facet: {
+        paymentStatus: [
+          { $group: { _id: '$status', count: { $sum: 1 }, amount: { $sum: '$amount' } } },
+          { $sort: { _id: 1 } },
+        ],
+        captured: [
+          { $match: { status: { $in: [PAYMENT_STATUS.PAID, PAYMENT_STATUS.PARTIALLY_REFUNDED, PAYMENT_STATUS.REFUNDED, PAYMENT_STATUS.REFUND_PENDING] } } },
+          { $sort: { paidAt: -1, createdAt: -1 } },
+          { $group: { _id: '$bookingId', payment: { $first: '$$ROOT' } } },
+          { $replaceRoot: { newRoot: '$payment' } },
+          {
+            $addFields: {
+              refundAmount: {
+                $switch: {
+                  branches: [
+                    {
+                      case: { $eq: ['$status', PAYMENT_STATUS.REFUNDED] },
+                      then: {
+                        $cond: [
+                          { $gt: [{ $ifNull: ['$refundDetails.amount', 0] }, 0] },
+                          { $min: ['$amount', '$refundDetails.amount'] },
+                          '$amount',
+                        ],
+                      },
+                    },
+                    {
+                      case: { $eq: ['$status', PAYMENT_STATUS.PARTIALLY_REFUNDED] },
+                      then: { $min: ['$amount', { $ifNull: ['$refundDetails.amount', 0] }] },
+                    },
+                  ],
+                  default: 0,
+                },
+              },
+            },
+          },
+          {
+            $addFields: {
+              collectedAmount: { $max: [0, { $subtract: ['$amount', '$refundAmount'] }] },
+              ownerCommission: {
+                $cond: [
+                  {
+                    $or: [
+                      { $eq: ['$status', PAYMENT_STATUS.REFUND_PENDING] },
+                      { $in: ['$booking.bookingStatus', [BOOKING_STATUS.CANCELLED, BOOKING_STATUS.EXPIRED]] },
+                    ],
+                  },
+                  0,
+                  {
+                    $min: [
+                      { $max: [0, { $subtract: ['$amount', '$refundAmount'] }] },
+                      { $ifNull: ['$platformCommission', 0] },
+                    ],
+                  },
+                ],
+              },
+            },
+          },
+          {
+            $group: {
+              _id: null,
+              successfulPayments: { $sum: 1 },
+              grossRentalVolume: { $sum: '$amount' },
+              totalRefunds: { $sum: '$refundAmount' },
+              netCustomerPayments: { $sum: '$collectedAmount' },
+              platformCommission: { $sum: '$ownerCommission' },
+              ownerEarnings: {
+                $sum: {
+                  $cond: [
+                    { $or: [
+                      { $in: ['$booking.bookingStatus', [BOOKING_STATUS.CANCELLED, BOOKING_STATUS.EXPIRED]] },
+                      { $eq: ['$status', PAYMENT_STATUS.REFUND_PENDING] },
+                    ] },
+                    0,
+                    { $max: [0, { $subtract: ['$collectedAmount', '$ownerCommission'] }] },
+                  ],
+                },
+              },
+              pendingRefunds: {
+                $sum: { $cond: [{ $eq: ['$status', PAYMENT_STATUS.REFUND_PENDING] }, '$amount', 0] },
+              },
+            },
+          },
+          { $project: { _id: 0 } },
+        ],
+        monthlyRevenue: [
+          { $match: { status: { $in: [PAYMENT_STATUS.PAID, PAYMENT_STATUS.PARTIALLY_REFUNDED, PAYMENT_STATUS.REFUNDED] } } },
+          { $group: { _id: { $dateTrunc: { date: '$paidAt', unit: 'month', timezone: 'Asia/Kolkata' } }, paymentCount: { $sum: 1 }, grossAmount: { $sum: '$amount' } } },
+          { $sort: { _id: 1 } },
+        ],
+        topOwners: [
+          { $match: { status: { $in: [PAYMENT_STATUS.PAID, PAYMENT_STATUS.PARTIALLY_REFUNDED, PAYMENT_STATUS.REFUNDED] } } },
+          { $sort: { paidAt: -1, createdAt: -1 } },
+          { $group: { _id: '$bookingId', payment: { $first: '$$ROOT' } } },
+          { $replaceRoot: { newRoot: '$payment' } },
+          { $group: { _id: '$ownerId', bookingCount: { $sum: 1 }, grossAmount: { $sum: '$amount' } } },
+          { $sort: { grossAmount: -1 } },
+          { $limit: 10 },
+          { $lookup: { from: User.collection.name, localField: '_id', foreignField: '_id', as: 'owner' } },
+          { $unwind: { path: '$owner', preserveNullAndEmptyArrays: true } },
+          { $project: { ownerId: '$_id', ownerName: '$owner.name', bookingCount: 1, grossAmount: 1, _id: 0 } },
+        ],
+      },
+    },
+  ];
+
+  const [bookingBreakdown, paymentReport] = await Promise.all([
+    Booking.aggregate([
+      { $match: bookingMatch },
+      {
+        $facet: {
+          byStatus: [{ $group: { _id: '$bookingStatus', count: { $sum: 1 } } }, { $sort: { _id: 1 } }],
+          byRegion: [
+            { $group: { _id: { state: '$equipmentLocation.address.state', district: '$equipmentLocation.address.district' }, count: { $sum: 1 } } },
+            { $sort: { count: -1 } },
+            { $limit: 20 },
+          ],
+          monthly: [
+            { $group: { _id: { $dateTrunc: { date: '$createdAt', unit: 'month', timezone: 'Asia/Kolkata' } }, count: { $sum: 1 } } },
+            { $sort: { _id: 1 } },
+          ],
+        },
+      },
+    ]),
+    Payment.aggregate(paymentPipeline),
+  ]);
+  const report = paymentReport[0] || {};
+  const paymentSummary = report.captured?.[0] || {
+    successfulPayments: 0,
+    grossRentalVolume: 0,
+    totalRefunds: 0,
+    netCustomerPayments: 0,
+    platformCommission: 0,
+    ownerEarnings: 0,
+    pendingRefunds: 0,
+  };
   return sendSuccess(res, {
     message: 'Reports generated',
-    data: { revenueByStatus, bookingsByStatus },
+    data: {
+      summary: {
+        ...paymentSummary,
+        bookings: (bookingBreakdown[0]?.byStatus || []).reduce((sum, item) => sum + item.count, 0),
+      },
+      bookingsByStatus: bookingBreakdown[0]?.byStatus || [],
+      bookingsByRegion: bookingBreakdown[0]?.byRegion || [],
+      monthlyBookings: bookingBreakdown[0]?.monthly || [],
+      paymentsByStatus: report.paymentStatus || [],
+      monthlyRevenue: report.monthlyRevenue || [],
+      topOwners: report.topOwners || [],
+      filtersApplied: { from: from || '', to: to || '', ownerId: ownerId || '', farmerId: farmerId || '', bookingStatus: bookingStatus || '', paymentStatus: paymentStatus || '', state: state || '', district: district || '' },
+    },
   });
 });

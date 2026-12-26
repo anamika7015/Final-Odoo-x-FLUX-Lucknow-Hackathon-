@@ -42,6 +42,8 @@ import {
 } from '../services/realtime.service.js';
 import { enrichOperatorAvailability } from '../services/operator.service.js';
 import { releaseCouponReservation } from '../services/coupon.service.js';
+import { getOwnerProfileCompletion } from '../services/owner-profile.service.js';
+import { dedupeCapturedPayments, getPaymentFinancials, indiaDateKey, indiaMonthKey } from '../services/financial.service.js';
 import { ApiError, asyncHandler, sendSuccess } from '../utils/api.js';
 import { encryptText, generateCode, maskAccountNumber } from '../utils/crypto.js';
 
@@ -134,12 +136,10 @@ export const upsertOwnerProfile = asyncHandler(async (req, res) => {
     { $set: { ...update, userId } },
     { upsert: true, new: true, runValidators: true }
   ).select('-verificationStatus -rejectionReason -verifiedAt -verifiedBy -submittedAt').lean();
-  const profileCompleted = Boolean(
-    (name?.trim() || req.user.name) &&
-    profile.businessDetails?.businessName?.trim() &&
-    profile.address?.district?.trim() &&
-    profile.address?.state?.trim()
-  );
+  const profileCompleted = getOwnerProfileCompletion(profile, {
+    name: name?.trim() || req.user.name,
+    phone: phone ?? req.user.phone,
+  }).isComplete;
   await User.findByIdAndUpdate(userId, {
     $set: {
       ...(name?.trim() ? { name: name.trim() } : {}),
@@ -210,34 +210,55 @@ export const getOwnerDashboard = asyncHandler(async (req, res) => {
         .populate('operatorId', 'name phone')
         .sort({ createdAt: -1 })
         .lean(),
-      Payment.find({ ownerId, status: PAYMENT_STATUS.PAID }).sort({ paidAt: -1 }).lean(),
+      Payment.find({
+        ownerId,
+        status: { $in: [PAYMENT_STATUS.PAID, PAYMENT_STATUS.PARTIALLY_REFUNDED, PAYMENT_STATUS.REFUNDED, PAYMENT_STATUS.REFUND_PENDING] },
+      }).populate('bookingId', 'bookingStatus').sort({ paidAt: -1, createdAt: -1 }).lean(),
       OperatorProfile.countDocuments({ ownerId }),
       MaintenanceRecord.find({ ownerId, status: { $in: ['SCHEDULED', 'IN_PROGRESS'] } }).limit(5).lean(),
       Expense.find({ ownerId }).lean(),
       FuelLog.find({ ownerId }).lean(),
     ]);
 
-  const totalEarnings = payments.reduce((sum, p) => sum + Number(p.amount || 0), 0);
-  const pendingPayouts = payments
-    .filter((p) => p.payoutStatus !== 'SETTLED')
-    .reduce((sum, p) => sum + Number(p.amount || 0), 0);
+  const financials = dedupeCapturedPayments(payments).map((payment) => ({ payment, ...getPaymentFinancials(payment) }));
+  const totalEarnings = financials.reduce((sum, entry) => sum + entry.ownerNet, 0);
+  const totalRefunds = financials.reduce((sum, entry) => sum + entry.refunded, 0);
+  const pendingRefunds = financials.reduce((sum, entry) => sum + entry.pendingRefund, 0);
+  const platformCommission = financials.reduce((sum, entry) => sum + entry.commission, 0);
+  const pendingPayouts = financials
+    .filter(({ payment }) => payment.payoutStatus !== 'SETTLED')
+    .reduce((sum, entry) => sum + entry.ownerNet, 0);
+  const todayKey = indiaDateKey();
+  const monthKey = todayKey.slice(0, 7);
+  const paidOn = (payment) => indiaDateKey(new Date(payment.paidAt || payment.createdAt));
+  const todayEarnings = financials
+    .filter(({ payment }) => paidOn(payment) === todayKey)
+    .reduce((sum, entry) => sum + entry.ownerNet, 0);
+  const monthlyEarnings = financials
+    .filter(({ payment }) => paidOn(payment).startsWith(monthKey))
+    .reduce((sum, entry) => sum + entry.ownerNet, 0);
   const totalExpenses =
     expenses.reduce((s, e) => s + Number(e.amount || 0), 0) +
     fuelLogs.reduce((s, f) => s + Number(f.totalAmount || 0), 0);
 
-  // Monthly revenue chart data (last 6 months)
   const monthlyMap = new Map();
+  const currentParts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Kolkata',
+    year: 'numeric',
+    month: '2-digit',
+  }).formatToParts(new Date());
+  const currentMonthParts = Object.fromEntries(currentParts.map(({ type, value }) => [type, value]));
+  const currentMonth = new Date(Date.UTC(Number(currentMonthParts.year), Number(currentMonthParts.month) - 1, 1));
   for (let i = 5; i >= 0; i--) {
-    const d = new Date();
-    d.setMonth(d.getMonth() - i);
-    const key = d.toLocaleString('en-IN', { month: 'short', year: '2-digit' });
+    const d = new Date(Date.UTC(currentMonth.getUTCFullYear(), currentMonth.getUTCMonth() - i, 1));
+    const key = indiaMonthKey(d);
     monthlyMap.set(key, { month: key, revenue: 0, bookings: 0 });
   }
-  for (const p of payments) {
+  for (const { payment: p, ownerNet } of financials) {
     const d = new Date(p.paidAt || p.createdAt);
-    const key = d.toLocaleString('en-IN', { month: 'short', year: '2-digit' });
+    const key = indiaMonthKey(d);
     if (monthlyMap.has(key)) {
-      monthlyMap.get(key).revenue += Number(p.amount || 0);
+      monthlyMap.get(key).revenue += ownerNet;
     }
   }
   for (const b of bookings) {
@@ -261,6 +282,11 @@ export const getOwnerDashboard = asyncHandler(async (req, res) => {
         pendingReturns: bookings.filter((b) => b.bookingStatus === BOOKING_STATUS.RETURN_PENDING).length,
         overdueEquipment: bookings.filter((b) => b.bookingStatus === BOOKING_STATUS.OVERDUE).length,
         totalEarnings,
+        todayEarnings,
+        monthlyEarnings,
+        totalRefunds,
+        pendingRefunds,
+        platformCommission,
         pendingPayouts,
         totalExpenses,
         netOperatingProfit: totalEarnings - totalExpenses,
@@ -294,7 +320,14 @@ export const createEquipment = asyncHandler(async (req, res) => {
   }).select('_id').lean();
   if (!category) throw new ApiError(400, 'Select an active equipment category');
 
-  const ownerProfile = await OwnerProfile.findOne({ userId: ownerId }).select('address').lean();
+  const [ownerProfile, ownerAccount] = await Promise.all([
+    OwnerProfile.findOne({ userId: ownerId }).select('businessDetails address').lean(),
+    User.findById(ownerId).select('phone').lean(),
+  ]);
+  const completion = getOwnerProfileCompletion(ownerProfile, ownerAccount || {});
+  if (!completion.isComplete) {
+    throw new ApiError(400, `Complete your business profile before listing equipment. Missing: ${completion.missing.join(', ')}`);
+  }
   const submittedLocation = req.body.location || {};
   if ((submittedLocation.lat === undefined) !== (submittedLocation.lng === undefined)) {
     throw new ApiError(400, 'Provide both latitude and longitude');
@@ -774,21 +807,34 @@ export const settleDeposit = asyncHandler(async (req, res) => {
 
 export const getOwnerEarnings = asyncHandler(async (req, res) => {
   const payments = await Payment.find({ ownerId: req.user._id })
-    .populate('bookingId', 'bookingNumber startDate endDate')
+    .populate('bookingId', 'bookingNumber startDate endDate bookingStatus')
     .populate('farmerId', 'name')
     .sort({ createdAt: -1 })
     .lean();
 
-  const totalPaid = payments
-    .filter((p) => p.status === PAYMENT_STATUS.PAID)
-    .reduce((s, p) => s + Number(p.amount || 0), 0);
-  const pendingPayout = payments
-    .filter((p) => p.status === PAYMENT_STATUS.PAID && p.payoutStatus !== 'SETTLED')
-    .reduce((s, p) => s + Number(p.amount || 0), 0);
+  const capturedEntryIds = new Set(dedupeCapturedPayments(payments).map((payment) => String(payment._id)));
+  const entries = payments.map((payment) => {
+    const financials = getPaymentFinancials(payment);
+    const isCaptured = [PAYMENT_STATUS.PAID, PAYMENT_STATUS.PARTIALLY_REFUNDED, PAYMENT_STATUS.REFUNDED, PAYMENT_STATUS.REFUND_PENDING]
+      .includes(payment.status);
+    const duplicateCapture = isCaptured && !capturedEntryIds.has(String(payment._id));
+    return {
+      ...payment,
+      duplicateCapture,
+      financials: duplicateCapture ? { ...financials, ownerNet: 0 } : financials,
+    };
+  });
+  const financialEntries = entries.filter((entry) => capturedEntryIds.has(String(entry._id)));
+  const totalPaid = financialEntries.reduce((sum, entry) => sum + entry.financials.ownerNet, 0);
+  const pendingPayout = financialEntries
+    .filter((entry) => entry.payoutStatus !== 'SETTLED')
+    .reduce((sum, entry) => sum + entry.financials.ownerNet, 0);
+  const totalRefunds = financialEntries.reduce((sum, entry) => sum + entry.financials.refunded, 0);
+  const pendingRefunds = financialEntries.reduce((sum, entry) => sum + entry.financials.pendingRefund, 0);
 
   return sendSuccess(res, {
     message: 'Owner earnings fetched',
-    data: { totalPaid, pendingPayout, payments },
+    data: { totalPaid, pendingPayout, totalRefunds, pendingRefunds, payments: entries },
   });
 });
 

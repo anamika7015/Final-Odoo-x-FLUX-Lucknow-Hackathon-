@@ -46,6 +46,21 @@ const ownerProfileSchema = new mongoose.Schema(
       locationCaptured: { type: Boolean, default: false },
       serviceRadiusKm: { type: Number, min: 1, max: 500, default: 25 },
     },
+    currentLocation: {
+      geo: {
+        type: { type: String, enum: ['Point'] },
+        coordinates: { type: [Number] },
+      },
+      accuracy: { type: Number, min: 0 },
+      capturedAt: { type: Date },
+      address: {
+        formatted: { type: String, trim: true, maxlength: 500 },
+        village: { type: String, trim: true },
+        district: { type: String, trim: true },
+        state: { type: String, trim: true },
+        pincode: { type: String, trim: true },
+      },
+    },
     taxDetails: {
       gstRegistered: { type: Boolean, default: false },
       gstin: { type: String, trim: true, uppercase: true, select: false },
