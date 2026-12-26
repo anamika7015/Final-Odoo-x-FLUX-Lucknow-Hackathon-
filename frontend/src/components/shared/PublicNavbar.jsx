@@ -181,7 +181,7 @@ function NavbarSearch({ onNavigate }) {
   };
 
   return (
-    <div ref={wrapperRef} className="relative w-full md:max-w-[19rem] lg:max-w-[22rem]">
+    <div ref={wrapperRef} className="relative w-full md:max-w-[25rem] lg:max-w-[30rem]">
       <form
         role="search"
         onSubmit={(event) => { event.preventDefault(); goToSearch(); }}
@@ -261,12 +261,16 @@ export function PublicNavbar() {
 
   return (
     <header className="sticky top-0 z-40 w-full border-b border-[#E3E9E1] bg-white/95 backdrop-blur-md">
-      <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-3 px-4 sm:px-6 lg:px-8">
-        <Link to="/" className="shrink-0" onClick={() => setOpen(false)}>
+      <div className="mx-auto flex h-14 max-w-7xl items-center justify-between gap-4 px-1 sm:h-16 sm:px-3 lg:gap-5 lg:px-4">
+        <Link to="/" className="-translate-x-1 shrink-0" onClick={() => setOpen(false)}>
           <BrandLogo />
         </Link>
 
-        <nav className="hidden items-center gap-5 xl:flex xl:gap-6">
+        <div className="hidden min-w-0 flex-[1_1_28rem] justify-start md:flex">
+          <NavbarSearch />
+        </div>
+
+        <nav className="hidden items-center gap-4 xl:flex xl:gap-5">
           {NAV_LINKS.map((link) =>
             link.isAnchor ? (
               <a key={link.label} href={link.to} className="whitespace-nowrap text-sm font-medium text-[#647067] transition hover:text-[#287A3D]">{link.label}</a>
@@ -276,11 +280,7 @@ export function PublicNavbar() {
           )}
         </nav>
 
-        <div className="hidden min-w-0 flex-1 justify-center md:flex">
-          <NavbarSearch />
-        </div>
-
-        <div className="hidden shrink-0 items-center gap-2.5 xl:flex">
+        <div className="hidden shrink-0 items-center gap-3 xl:flex">
           {user ? (
             <Link to={getDashboardPath(user.role)} className="btn-primary"><LayoutDashboard className="h-4 w-4" />Dashboard</Link>
           ) : (
@@ -297,7 +297,7 @@ export function PublicNavbar() {
       </div>
 
       {open && (
-        <div className="space-y-3 border-t border-[#E3E9E1] bg-white px-4 py-4 xl:hidden">
+        <div className="absolute left-0 right-0 top-full z-50 max-h-[calc(100dvh-3.5rem)] space-y-3 overflow-y-auto border-t border-[#E3E9E1] bg-white px-4 py-4 shadow-lg sm:max-h-[calc(100dvh-4rem)] xl:hidden">
           <div className="md:hidden"><NavbarSearch onNavigate={() => setOpen(false)} /></div>
           <nav aria-label="Mobile navigation" className="space-y-1">
             {NAV_LINKS.map((link) => link.isAnchor ? (

@@ -7,7 +7,6 @@ export function cn(...inputs) {
 
 export const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000/api/v1';
 export const SOCKET_URL = import.meta.env.VITE_SOCKET_URL || 'http://localhost:5000';
-export const LOGO_URL = import.meta.env.VITE_LOGO_URL || '/assets/dharti-logo.png';
 export const GOOGLE_CLIENT_ID = import.meta.env.VITE_GOOGLE_CLIENT_ID || '';
 
 export function formatCurrency(amount) {
