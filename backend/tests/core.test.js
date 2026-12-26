@@ -8,6 +8,7 @@ import {
   isBookingOverlap,
 } from '../src/services/booking.service.js';
 import { decryptText, encryptText, maskAccountNumber } from '../src/utils/crypto.js';
+import { farmerProfileSchema, ownerOnboardingSchema } from '../src/validators/index.js';
 
 describe('Dharti Agri Rental — Core Business Logic & Security', () => {
   test('calculates booking pricing accurately with 0% default agri GST', () => {
@@ -77,6 +78,24 @@ describe('Dharti Agri Rental — Core Business Logic & Security', () => {
   test('strips NoSQL operator keys from request payloads', () => {
     const cleaned = sanitizeNoSQL({ email: 'a@b.com', $gt: '', nested: { 'a.b': 1, ok: true } });
     expect(cleaned).toEqual({ email: 'a@b.com', nested: { ok: true } });
+  });
+
+  test('accepts partial farmer profile updates and optional blank phone', () => {
+    expect(farmerProfileSchema.safeParse({ district: 'Indore' }).success).toBe(true);
+    expect(farmerProfileSchema.safeParse({ phone: '' }).success).toBe(true);
+    expect(farmerProfileSchema.safeParse({ phone: '12345' }).success).toBe(false);
+  });
+
+  test('accepts owner draft fields while still rejecting malformed phone numbers', () => {
+    expect(
+      ownerOnboardingSchema.safeParse({
+        name: '',
+        phone: '',
+        businessDetails: { businessName: '', description: '' },
+        address: { pincode: '' },
+      }).success
+    ).toBe(true);
+    expect(ownerOnboardingSchema.safeParse({ phone: '12345' }).success).toBe(false);
   });
 });
 

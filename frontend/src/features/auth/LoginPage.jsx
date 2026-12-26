@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useNavigate, useLocation, useSearchParams, Link } from 'react-router-dom';
 import { useDispatch } from 'react-redux';
 import { toast } from 'sonner';
-import { ShieldCheck, Tractor, User } from 'lucide-react';
+import { ArrowLeft, ShieldCheck, Tractor, User } from 'lucide-react';
 import { BrandLogo } from '@/components/shared/BrandLogo';
 import { api } from '@/services/api';
 import { setCredentials } from '@/app/store';
@@ -78,7 +78,10 @@ export function LoginPage() {
   };
 
   return (
-    <div className="min-h-screen bg-[#F8FAF6] flex items-center justify-center p-4">
+    <div className="relative min-h-screen bg-[#F8FAF6] flex items-center justify-center p-4">
+      <Link to="/" className="absolute left-4 top-4 inline-flex items-center gap-2 rounded-lg border border-[#D8E2D5] bg-white/80 px-3 py-2 text-sm font-semibold text-[#287A3D] transition hover:bg-[#EAF5E8] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#287A3D] sm:left-6 sm:top-6">
+        <ArrowLeft className="h-4 w-4" aria-hidden="true" /> Back to Home
+      </Link>
       <div className="w-full max-w-md card p-7 sm:p-8 bg-white">
         <div className="flex flex-col items-center text-center mb-6">
           <Link to="/">

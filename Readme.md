@@ -188,6 +188,18 @@ If the project exposes APIs, document the endpoint, method, authentication requi
 5. Run database backups and health checks.
 6. Deploy the application and verify login, navigation, and core operations.
 
+### Backend on Vercel
+
+For a separate backend Vercel project, set the project Root Directory to `backend`. Configure the production variables listed in `backend/.env.example`, including MongoDB URI and JWT secrets, then redeploy. The Vercel function connects to MongoDB on demand. Socket.IO and the in-process scheduler require a persistent Node server and are not started by that function entrypoint.
+
+### Transactional email with Resend
+
+Set `RESEND_API_KEY` and `EMAIL_FROM` in the backend deployment environment. Verify the sender domain in Resend before using a production sender address. Resend's testing sender can be restricted to permitted recipients until domain verification. Email delivery failures are logged and do not fail the related application operation. Existing SMTP configuration remains the fallback when `RESEND_API_KEY` is unset.
+
+AI credentials must remain server-side. Do not place provider keys in frontend `VITE_` variables.
+
+DHARTI AI can be enabled with backend `AI_PROVIDER=gemini` or `AI_PROVIDER=openai`, plus the matching `AI_API_KEY` and `AI_MODEL`. The assistant is rate-limited and only answers product guidance; it does not query private records or perform writes. Without these three settings the chat returns a clear not-configured response.
+
 ## Contribution
 
 1. Fork or create a branch from the main repository.

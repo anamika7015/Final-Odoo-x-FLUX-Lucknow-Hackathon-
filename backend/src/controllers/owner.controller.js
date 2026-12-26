@@ -11,6 +11,7 @@ import {
 } from '../constants/index.js';
 import {
   Booking,
+  EquipmentCategory,
   DepositTransaction,
   EquipmentListing,
   EquipmentUnit,
@@ -51,14 +52,14 @@ export const upsertOwnerProfile = asyncHandler(async (req, res) => {
     submitForVerification,
   } = req.body;
 
-  if (name || phone) {
+  if (name?.trim() || phone !== undefined) {
     await User.findByIdAndUpdate(userId, {
       $set: {
-        ...(name ? { name } : {}),
-        ...(phone ? { phone } : {}),
+        ...(name?.trim() ? { name: name.trim() } : {}),
+        ...(phone !== undefined ? { phone } : {}),
         roleSelected: true,
       },
-    });
+    }, { runValidators: true });
   }
 
   let existing = await OwnerProfile.findOne({ userId });
@@ -123,6 +124,7 @@ export const upsertOwnerProfile = asyncHandler(async (req, res) => {
     { $set: { ...update, userId } },
     { upsert: true, new: true, runValidators: true }
   ).lean();
+  const user = await User.findById(userId).select('name email phone avatar').lean();
 
   if (submitForVerification) {
     await createNotification({
@@ -136,13 +138,16 @@ export const upsertOwnerProfile = asyncHandler(async (req, res) => {
 
   return sendSuccess(res, {
     message: submitForVerification ? 'Business profile submitted for verification' : 'Owner profile saved',
-    data: profile,
+    data: { ...profile, user },
   });
 });
 
 export const getOwnerProfile = asyncHandler(async (req, res) => {
-  const profile = await OwnerProfile.findOne({ userId: req.user._id }).lean();
-  return sendSuccess(res, { message: 'Owner profile fetched', data: profile });
+  const [profile, user] = await Promise.all([
+    OwnerProfile.findOne({ userId: req.user._id }).lean(),
+    User.findById(req.user._id).select('name email phone avatar').lean(),
+  ]);
+  return sendSuccess(res, { message: 'Owner profile fetched', data: { ...(profile || {}), user } });
 });
 
 export const getVerificationStatus = asyncHandler(async (req, res) => {
@@ -275,6 +280,9 @@ export const createEquipment = asyncHandler(async (req, res) => {
   if (!ownerProfile || ownerProfile.verificationStatus !== VERIFICATION_STATUS.APPROVED) {
     throw new ApiError(403, 'Your rental owner account must be approved by Super Admin before listing equipment.');
   }
+
+  const category = await EquipmentCategory.findOne({ _id: req.body.categoryId, isActive: true }).select('_id').lean();
+  if (!category) throw new ApiError(400, 'Select an active equipment category');
 
   const { lat, lng, ...locRest } = req.body.location;
   const initialUnits = Number(req.body.initialUnits || 1);
@@ -480,6 +488,7 @@ export const updateOwnerBookingStatus = asyncHandler(async (req, res) => {
       message: `You have been assigned to booking ${booking.bookingNumber}.`,
       type: NOTIFICATION_TYPES.OPERATOR_ASSIGNED,
       relatedBookingId: booking._id,
+      alsoEmail: true,
     });
   }
 
@@ -513,6 +522,7 @@ export const updateOwnerBookingStatus = asyncHandler(async (req, res) => {
     message: `Status changed to ${booking.bookingStatus}.${note ? ` ${note}` : ''}`,
     type: NOTIFICATION_TYPES.SCHEDULE_CHANGE,
     relatedBookingId: booking._id,
+    alsoEmail: true,
   });
 
   return sendSuccess(res, { message: 'Booking updated', data: booking });

@@ -2,7 +2,9 @@ import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { CheckCircle2, ChevronLeft, ChevronRight } from 'lucide-react';
 import { toast } from 'sonner';
+import { useDispatch } from 'react-redux';
 import { api } from '@/services/api';
+import { setUser } from '@/app/store';
 import { PageHeader } from '@/components/shared/Feedback';
 import { StatusBadge } from '@/components/shared/StatusBadge';
 
@@ -10,6 +12,7 @@ const STEPS = ['Personal', 'Business', 'Address', 'Tax & Docs', 'Payout', 'Revie
 
 export function OwnerOnboardingPage() {
   const queryClient = useQueryClient();
+  const dispatch = useDispatch();
   const [step, setStep] = useState(1);
   const { data: profile } = useQuery({
     queryKey: ['owner-profile'],
@@ -17,6 +20,8 @@ export function OwnerOnboardingPage() {
   });
 
   const [form, setForm] = useState({
+    name: '',
+    phone: '',
     alternatePhone: '',
     businessDetails: { businessName: '', legalBusinessName: '', businessType: 'Individual', description: '', phone: '', email: '' },
     address: { street: '', village: '', district: 'Indore', state: 'Madhya Pradesh', pincode: '', serviceRadiusKm: 30 },
@@ -29,6 +34,8 @@ export function OwnerOnboardingPage() {
     if (profile) {
       setForm((prev) => ({
         ...prev,
+        name: profile.user?.name || '',
+        phone: profile.user?.phone || '',
         alternatePhone: profile.alternatePhone || '',
         businessDetails: { ...prev.businessDetails, ...(profile.businessDetails || {}) },
         address: { ...prev.address, ...(profile.address || {}) },
@@ -48,7 +55,8 @@ export function OwnerOnboardingPage() {
 
   const saveMutation = useMutation({
     mutationFn: (payload) => api.post('/owners/profile', payload),
-    onSuccess: (_res, vars) => {
+    onSuccess: (res, vars) => {
+      if (res.data?.data?.user) dispatch(setUser(res.data.data.user));
       toast.success(vars.submitForVerification ? 'Submitted for Super Admin verification!' : 'Draft saved');
       queryClient.invalidateQueries({ queryKey: ['owner-profile'] });
     },
@@ -105,6 +113,9 @@ export function OwnerOnboardingPage() {
         {step === 1 && (
           <div className="space-y-3">
             <h3 className="font-bold text-[#17221A]">Step 1: Personal Contact</h3>
+            <input aria-label="Full name" placeholder="Full name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} className="input-field" />
+            <input aria-label="Account email" value={profile?.user?.email || ''} readOnly className="input-field bg-[#F8FAF6] text-[#647067]" />
+            <input aria-label="Mobile number" placeholder="Mobile number" value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} className="input-field" />
             <input
               placeholder="Alternate Mobile Number (optional)"
               value={form.alternatePhone}

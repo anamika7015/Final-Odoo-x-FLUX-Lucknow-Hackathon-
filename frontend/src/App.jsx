@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { lazy, Suspense, useEffect } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { useDispatch, useSelector } from 'react-redux';
 import { Toaster } from 'sonner';
@@ -8,37 +8,40 @@ import { PublicLayout } from '@/layouts/PublicLayout';
 import { DashboardLayout } from '@/layouts/DashboardLayout';
 import { ProtectedRoute } from '@/routes/ProtectedRoute';
 
-import { LoginPage } from '@/features/auth/LoginPage';
-import { HomePage } from '@/features/marketplace/HomePage';
-import { MarketplacePage } from '@/features/marketplace/MarketplacePage';
-import { EquipmentDetailPage } from '@/features/marketplace/EquipmentDetailPage';
-import { NotificationsPage } from '@/features/notifications/NotificationsPage';
-import { SettingsPage } from '@/features/shared/SettingsPage';
+const LoginPage = lazy(() => import('@/features/auth/LoginPage').then((m) => ({ default: m.LoginPage })));
+const HomePage = lazy(() => import('@/features/marketplace/HomePage').then((m) => ({ default: m.HomePage })));
+const MarketplacePage = lazy(() => import('@/features/marketplace/MarketplacePage').then((m) => ({ default: m.MarketplacePage })));
+const EquipmentDetailPage = lazy(() => import('@/features/marketplace/EquipmentDetailPage').then((m) => ({ default: m.EquipmentDetailPage })));
+const NotificationsPage = lazy(() => import('@/features/notifications/NotificationsPage').then((m) => ({ default: m.NotificationsPage })));
+const SettingsPage = lazy(() => import('@/features/shared/SettingsPage').then((m) => ({ default: m.SettingsPage })));
+const FarmerDashboard = lazy(() => import('@/features/farmer/FarmerDashboard').then((m) => ({ default: m.FarmerDashboard })));
+const FarmerBookingsPage = lazy(() => import('@/features/farmer/FarmerBookingsPage').then((m) => ({ default: m.FarmerBookingsPage })));
+const FarmerFieldsPage = lazy(() => import('@/features/farmer/FarmerFieldsPage').then((m) => ({ default: m.FarmerFieldsPage })));
+const FarmerProfilePage = lazy(() => import('@/features/farmer/FarmerProfilePage').then((m) => ({ default: m.FarmerProfilePage })));
+const FarmerPaymentsPage = lazy(() => import('@/features/farmer/FarmerPaymentsPage').then((m) => ({ default: m.FarmerPaymentsPage })));
+const FarmerTrackingPage = lazy(() => import('@/features/farmer/FarmerTrackingPage').then((m) => ({ default: m.FarmerTrackingPage })));
+const OwnerDashboard = lazy(() => import('@/features/owner/OwnerDashboard').then((m) => ({ default: m.OwnerDashboard })));
+const OwnerOnboardingPage = lazy(() => import('@/features/owner/OwnerOnboardingPage').then((m) => ({ default: m.OwnerOnboardingPage })));
+const OwnerAddEquipmentPage = lazy(() => import('@/features/owner/OwnerEquipmentPage').then((m) => ({ default: m.OwnerAddEquipmentPage })));
+const OwnerEquipmentPage = lazy(() => import('@/features/owner/OwnerEquipmentPage').then((m) => ({ default: m.OwnerEquipmentPage })));
+const OwnerBookingsPage = lazy(() => import('@/features/owner/OwnerBookingsPage').then((m) => ({ default: m.OwnerBookingsPage })));
+const OwnerOperatorsPage = lazy(() => import('@/features/owner/OwnerOperatorsPage').then((m) => ({ default: m.OwnerOperatorsPage })));
+const OwnerEarningsPage = lazy(() => import('@/features/owner/OwnerOperationsPage').then((m) => ({ default: m.OwnerEarningsPage })));
+const OwnerExpensesPage = lazy(() => import('@/features/owner/OwnerOperationsPage').then((m) => ({ default: m.OwnerExpensesPage })));
+const OwnerMaintenancePage = lazy(() => import('@/features/owner/OwnerOperationsPage').then((m) => ({ default: m.OwnerMaintenancePage })));
+const OperatorActiveTripPage = lazy(() => import('@/features/operator/OperatorPages').then((m) => ({ default: m.OperatorActiveTripPage })));
+const OperatorDashboard = lazy(() => import('@/features/operator/OperatorPages').then((m) => ({ default: m.OperatorDashboard })));
+const AdminDashboard = lazy(() => import('@/features/admin/AdminPages').then((m) => ({ default: m.AdminDashboard })));
+const AdminEquipmentPage = lazy(() => import('@/features/admin/AdminPages').then((m) => ({ default: m.AdminEquipmentPage })));
+const AdminOwnersPage = lazy(() => import('@/features/admin/AdminPages').then((m) => ({ default: m.AdminOwnersPage })));
+const AdminFarmersView = lazy(() => import('@/features/admin/AdminPages').then((m) => ({ default: m.AdminFarmersView })));
+const AdminBookingsView = lazy(() => import('@/features/admin/AdminPages').then((m) => ({ default: m.AdminBookingsView })));
+const AdminPaymentsView = lazy(() => import('@/features/admin/AdminPages').then((m) => ({ default: m.AdminPaymentsView })));
+const DhartiAIWidget = lazy(() => import('@/components/dharti-ai/DhartiAIWidget').then((m) => ({ default: m.DhartiAIWidget })));
 
-import { FarmerDashboard } from '@/features/farmer/FarmerDashboard';
-import { FarmerBookingsPage } from '@/features/farmer/FarmerBookingsPage';
-import { FarmerFieldsPage } from '@/features/farmer/FarmerFieldsPage';
-import { FarmerProfilePage } from '@/features/farmer/FarmerProfilePage';
-import { FarmerPaymentsPage } from '@/features/farmer/FarmerPaymentsPage';
-import { FarmerTrackingPage } from '@/features/farmer/FarmerTrackingPage';
-
-import { OwnerDashboard } from '@/features/owner/OwnerDashboard';
-import { OwnerOnboardingPage } from '@/features/owner/OwnerOnboardingPage';
-import { OwnerAddEquipmentPage, OwnerEquipmentPage } from '@/features/owner/OwnerEquipmentPage';
-import { OwnerBookingsPage } from '@/features/owner/OwnerBookingsPage';
-import { OwnerOperatorsPage } from '@/features/owner/OwnerOperatorsPage';
-import { OwnerEarningsPage, OwnerExpensesPage, OwnerMaintenancePage } from '@/features/owner/OwnerOperationsPage';
-
-import { OperatorActiveTripPage, OperatorDashboard } from '@/features/operator/OperatorPages';
-
-import {
-  AdminBookingsView,
-  AdminDashboard,
-  AdminEquipmentPage,
-  AdminFarmersView,
-  AdminOwnersPage,
-  AdminPaymentsView,
-} from '@/features/admin/AdminPages';
+function RouteContent({ children }) {
+  return <Suspense fallback={<div className="mx-auto max-w-6xl px-4 py-10" role="status">Loading page…</div>}>{children}</Suspense>;
+}
 
 export default function App() {
   const dispatch = useDispatch();
@@ -82,18 +85,18 @@ export default function App() {
       <Routes>
         {/* Public routes */}
         <Route element={<PublicLayout />}>
-          <Route path="/" element={<HomePage />} />
-          <Route path="/marketplace" element={<MarketplacePage />} />
-          <Route path="/equipment/:id" element={<EquipmentDetailPage />} />
+          <Route path="/" element={<RouteContent><HomePage /></RouteContent>} />
+          <Route path="/marketplace" element={<RouteContent><MarketplacePage /></RouteContent>} />
+          <Route path="/equipment/:id" element={<RouteContent><EquipmentDetailPage /></RouteContent>} />
         </Route>
 
-        <Route path="/login" element={<LoginPage />} />
+        <Route path="/login" element={<RouteContent><LoginPage /></RouteContent>} />
 
         {/* Authenticated Dashboard routes */}
         <Route
           element={
             <ProtectedRoute>
-              <DashboardLayout />
+              <RouteContent><DashboardLayout /></RouteContent>
             </ProtectedRoute>
           }
         >
@@ -143,6 +146,7 @@ export default function App() {
 
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
+      <Suspense fallback={null}><DhartiAIWidget /></Suspense>
     </BrowserRouter>
   );
 }

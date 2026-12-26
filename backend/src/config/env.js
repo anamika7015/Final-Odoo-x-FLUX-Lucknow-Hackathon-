@@ -17,6 +17,9 @@ export function validateEnv() {
   if (isProd && missing.length > 0) {
     throw new Error(`Missing required production environment variables: ${missing.join(', ')}`);
   }
+  if (process.env.AI_PROVIDER && (!process.env.AI_API_KEY || !process.env.AI_MODEL)) {
+    throw new Error('AI_PROVIDER requires both AI_API_KEY and AI_MODEL');
+  }
 }
 
 const parseList = (val, fallback = []) =>
@@ -56,6 +59,11 @@ export const env = {
     pass: process.env.SMTP_PASS || '',
     from: process.env.SMTP_FROM || 'Dharti Agri Rental <no-reply@dhartiagrirental.in>',
   },
+  resendApiKey: process.env.RESEND_API_KEY || '',
+  emailFrom: process.env.EMAIL_FROM || process.env.SMTP_FROM || 'Dharti Agri Rental <no-reply@dhartiagrirental.in>',
+  aiProvider: (process.env.AI_PROVIDER || '').toLowerCase(),
+  aiApiKey: process.env.AI_API_KEY || '',
+  aiModel: process.env.AI_MODEL || '',
   dataEncryptionKey:
     process.env.DATA_ENCRYPTION_KEY ||
     '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',

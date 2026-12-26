@@ -52,6 +52,8 @@ export function OwnerEquipmentPage() {
               <img
                 src={item.images?.[0]?.secureUrl || 'https://images.unsplash.com/photo-1592982537447-7440770cbfc9?auto=format&fit=crop&w=400&q=70'}
                 alt={item.name}
+                loading="lazy"
+                decoding="async"
                 className="h-24 w-28 rounded-lg object-cover shrink-0 bg-[#F8FAF6]"
               />
               <div className="min-w-0 flex-1 space-y-1">
@@ -84,7 +86,7 @@ export function OwnerEquipmentPage() {
 
 export function OwnerAddEquipmentPage() {
   const navigate = useNavigate();
-  const { data: categories = [] } = useQuery({
+  const { data: categories = [], isLoading: categoriesLoading, isError: categoriesFailed, refetch: refetchCategories } = useQuery({
     queryKey: ['categories'],
     queryFn: async () => (await api.get('/categories')).data.data,
   });
@@ -114,6 +116,12 @@ export function OwnerAddEquipmentPage() {
 
   const handleFileChange = (e) => {
     const picked = Array.from(e.target.files || []);
+    const invalid = picked.find((file) => !['image/jpeg', 'image/png', 'image/webp'].includes(file.type) || file.size > 5 * 1024 * 1024);
+    if (invalid) {
+      toast.error(`${invalid.name}: choose a JPEG, PNG or WebP image up to 5 MB`);
+      e.target.value = '';
+      return;
+    }
     if (picked.length > 4) {
       toast.error('Maximum 4 images allowed per equipment listing');
       return;
@@ -151,9 +159,7 @@ export function OwnerAddEquipmentPage() {
         const fd = new FormData();
         files.forEach((f) => fd.append('images', f));
         try {
-          await api.post(`/owners/equipment/${listingId}/images`, fd, {
-            headers: { 'Content-Type': 'multipart/form-data' },
-          });
+          await api.post(`/owners/equipment/${listingId}/images`, fd);
         } catch (imgErr) {
           toast.warning(imgErr.response?.data?.message || 'Listing created; upload images after configuring Cloudinary.');
         }
@@ -179,10 +185,13 @@ export function OwnerAddEquipmentPage() {
           </div>
           <div>
             <label className="text-xs font-semibold text-[#17221A]">Category</label>
-            <select required value={form.categoryId} onChange={(e) => setForm({ ...form, categoryId: e.target.value })} className="input-field mt-1">
+            <select required disabled={categoriesLoading || categoriesFailed || categories.length === 0} value={form.categoryId} onChange={(e) => setForm({ ...form, categoryId: e.target.value })} className="input-field mt-1">
               <option value="">Select Category</option>
               {categories.map((c) => <option key={c._id} value={c._id}>{c.name}</option>)}
             </select>
+            {categoriesLoading && <p className="mt-1 text-xs text-[#647067]">Loading categories…</p>}
+            {categoriesFailed && <div className="mt-1 flex items-center gap-2 text-xs text-red-600"><span>Could not load equipment categories.</span><button type="button" onClick={() => refetchCategories()} className="underline">Try again</button></div>}
+            {!categoriesLoading && !categoriesFailed && categories.length === 0 && <p className="mt-1 text-xs text-[#647067]">No active categories are available. Ask an administrator to add categories.</p>}
           </div>
           <div>
             <label className="text-xs font-semibold text-[#17221A]">Horsepower / Capacity</label>
@@ -252,7 +261,7 @@ export function OwnerAddEquipmentPage() {
           )}
         </div>
 
-        <button type="submit" disabled={submitting} className="btn-primary">
+        <button type="submit" disabled={submitting || categoriesLoading || categoriesFailed || categories.length === 0} className="btn-primary">
           {submitting ? 'Submitting...' : 'Create Equipment Listing'}
         </button>
       </form>

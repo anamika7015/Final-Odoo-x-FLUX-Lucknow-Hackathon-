@@ -9,6 +9,7 @@ import operatorRoutes from './operator.routes.js';
 import trackingRoutes from './tracking.routes.js';
 import notificationRoutes from './notification.routes.js';
 import adminRoutes from './admin.routes.js';
+import aiRoutes from './ai.routes.js';
 
 const router = Router();
 
@@ -30,5 +31,6 @@ router.use('/operators', operatorRoutes);
 router.use('/tracking', trackingRoutes);
 router.use('/notifications', notificationRoutes);
 router.use('/admin', adminRoutes);
+router.use('/ai', aiRoutes);
 
 export default router;
