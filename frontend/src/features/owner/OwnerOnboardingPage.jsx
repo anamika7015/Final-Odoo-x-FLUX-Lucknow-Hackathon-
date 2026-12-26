@@ -1,250 +1,507 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { CheckCircle2, ChevronLeft, ChevronRight } from 'lucide-react';
-import { toast } from 'sonner';
 import { useDispatch } from 'react-redux';
+import { useNavigate } from 'react-router-dom';
+import { Building2, Camera, KeyRound, LocateFixed, MapPin, Pencil, ShieldCheck, X } from 'lucide-react';
+import { toast } from 'sonner';
 import { api } from '@/services/api';
-import { setUser } from '@/app/store';
-import { PageHeader } from '@/components/shared/Feedback';
+import { clearAuth, setUser } from '@/app/store';
+import { disconnectSocket } from '@/services/socket';
+import { PageHeader, LoadingSkeleton } from '@/components/shared/Feedback';
 import { StatusBadge } from '@/components/shared/StatusBadge';
+import { formatDateTime } from '@/lib/utils';
 
-const STEPS = ['Personal', 'Business', 'Address', 'Tax & Docs', 'Payout', 'Review'];
+const EMPTY_FORM = {
+  name: '',
+  phone: '',
+  alternatePhone: '',
+  businessDetails: {
+    businessName: '',
+    legalBusinessName: '',
+    businessType: 'Individual',
+    category: '',
+    description: '',
+    phone: '',
+    email: '',
+  },
+  address: {
+    street: '',
+    village: '',
+    district: '',
+    state: '',
+    pincode: '',
+    googleMapsLink: '',
+    serviceRadiusKm: 25,
+    lat: '',
+    lng: '',
+  },
+  taxDetails: { gstRegistered: false, gstin: '', pan: '' },
+  payoutDetails: {
+    accountHolderName: '',
+    bankName: '',
+    accountNumber: '',
+    confirmAccountNumber: '',
+    ifscCode: '',
+    upiId: '',
+    preferredMethod: 'BANK',
+  },
+  serviceAreas: '',
+};
+
+function profileToForm(profile) {
+  return {
+    ...EMPTY_FORM,
+    name: profile?.user?.name || '',
+    phone: profile?.user?.phone || '',
+    alternatePhone: profile?.alternatePhone || '',
+    businessDetails: { ...EMPTY_FORM.businessDetails, ...(profile?.businessDetails || {}) },
+    address: {
+      ...EMPTY_FORM.address,
+      ...(profile?.address || {}),
+      lat: profile?.address?.location?.coordinates?.[1] ?? '',
+      lng: profile?.address?.location?.coordinates?.[0] ?? '',
+    },
+    taxDetails: { ...EMPTY_FORM.taxDetails, ...(profile?.taxDetails || {}) },
+    payoutDetails: {
+      ...EMPTY_FORM.payoutDetails,
+      accountHolderName: profile?.encryptedPayoutDetails?.accountHolderName || '',
+      bankName: profile?.encryptedPayoutDetails?.bankName || '',
+      ifscCode: profile?.encryptedPayoutDetails?.ifscCode || '',
+      upiId: profile?.encryptedPayoutDetails?.upiId || '',
+      preferredMethod: profile?.encryptedPayoutDetails?.preferredMethod || 'BANK',
+    },
+    serviceAreas: (profile?.serviceAreas || []).join(', '),
+  };
+}
+
+function Field({ label, children, className = '' }) {
+  return (
+    <label className={`block text-xs font-semibold text-[#17221A] ${className}`}>
+      {label}
+      {children}
+    </label>
+  );
+}
+
+function TextInput({ label, value, onChange, type = 'text', required = false, ...props }) {
+  return (
+    <Field label={label}>
+      <input
+        type={type}
+        value={value ?? ''}
+        onChange={onChange}
+        required={required}
+        className="input-field mt-1"
+        {...props}
+      />
+    </Field>
+  );
+}
 
 export function OwnerOnboardingPage() {
   const queryClient = useQueryClient();
   const dispatch = useDispatch();
-  const [step, setStep] = useState(1);
-  const { data: profile } = useQuery({
+  const navigate = useNavigate();
+  const avatarInputRef = useRef(null);
+  const [editing, setEditing] = useState(false);
+  const [passwordOpen, setPasswordOpen] = useState(false);
+  const [locating, setLocating] = useState(false);
+  const [form, setForm] = useState(EMPTY_FORM);
+  const [passwords, setPasswords] = useState({ currentPassword: '', newPassword: '', confirmPassword: '' });
+
+  const { data: profile, isLoading, isError } = useQuery({
     queryKey: ['owner-profile'],
     queryFn: async () => (await api.get('/owners/me')).data.data,
   });
-
-  const [form, setForm] = useState({
-    name: '',
-    phone: '',
-    alternatePhone: '',
-    businessDetails: { businessName: '', legalBusinessName: '', businessType: 'Individual', description: '', phone: '', email: '' },
-    address: { street: '', village: '', district: 'Indore', state: 'Madhya Pradesh', pincode: '', serviceRadiusKm: 30, lat: '', lng: '' },
-    taxDetails: { gstRegistered: false, gstin: '', pan: '' },
-    payoutDetails: { accountHolderName: '', bankName: '', accountNumber: '', confirmAccountNumber: '', ifscCode: '', upiId: '', preferredMethod: 'BANK' },
-    termsAccepted: false,
+  const { data: listings = [], isLoading: listingsLoading, isError: listingsFailed } = useQuery({
+    queryKey: ['owner-equipment'],
+    queryFn: async () => (await api.get('/owners/equipment')).data.data,
   });
 
   useEffect(() => {
-    if (profile) {
-      setForm((prev) => ({
-        ...prev,
-        name: profile.user?.name || '',
-        phone: profile.user?.phone || '',
-        alternatePhone: profile.alternatePhone || '',
-        businessDetails: { ...prev.businessDetails, ...(profile.businessDetails || {}) },
-        address: {
-          ...prev.address,
-          ...(profile.address || {}),
-          lat: profile.address?.location?.coordinates?.[1] ?? prev.address.lat,
-          lng: profile.address?.location?.coordinates?.[0] ?? prev.address.lng,
-        },
-        taxDetails: { ...prev.taxDetails, ...(profile.taxDetails || {}) },
-        payoutDetails: {
-          ...prev.payoutDetails,
-          accountHolderName: profile.encryptedPayoutDetails?.accountHolderName || '',
-          bankName: profile.encryptedPayoutDetails?.bankName || '',
-          ifscCode: profile.encryptedPayoutDetails?.ifscCode || '',
-          upiId: profile.encryptedPayoutDetails?.upiId || '',
-          preferredMethod: profile.encryptedPayoutDetails?.preferredMethod || 'BANK',
-        },
-        termsAccepted: Boolean(profile.termsAccepted),
-      }));
-    }
+    if (profile) setForm(profileToForm(profile));
   }, [profile]);
 
   const saveMutation = useMutation({
-    mutationFn: (payload) => api.post('/owners/profile', payload),
-    onSuccess: (res, vars) => {
+    mutationFn: (payload) => api.patch('/owners/me', payload),
+    onSuccess: (res) => {
       if (res.data?.data?.user) dispatch(setUser(res.data.data.user));
-      toast.success(vars.submitForVerification ? 'Submitted for Super Admin verification!' : 'Draft saved');
-      queryClient.invalidateQueries({ queryKey: ['owner-profile'] });
+      queryClient.setQueryData(['owner-profile'], res.data.data);
+      queryClient.invalidateQueries({ queryKey: ['owner-equipment'] });
+      setEditing(false);
+      toast.success('Profile changes saved');
     },
-    onError: (err) => toast.error(err.response?.data?.message || 'Failed to save onboarding details'),
+    onError: (err) => toast.error(err.response?.data?.message || 'Could not save profile changes'),
   });
 
-  const detectLocation = () => {
-    if (!navigator.geolocation) {
-      toast.error('Location is not supported by this browser');
+  const avatarMutation = useMutation({
+    mutationFn: (file) => {
+      const body = new FormData();
+      body.append('avatar', file);
+      return api.post('/owners/profile/avatar', body);
+    },
+    onSuccess: (res) => {
+      dispatch(setUser({ ...profile?.user, avatar: res.data.data.avatar }));
+      queryClient.invalidateQueries({ queryKey: ['owner-profile'] });
+      toast.success('Profile picture updated');
+    },
+    onError: (err) => toast.error(err.response?.data?.message || 'Could not update profile picture'),
+  });
+
+  const passwordMutation = useMutation({
+    mutationFn: (payload) => api.post('/auth/change-password', payload),
+    onSuccess: () => {
+      setPasswords({ currentPassword: '', newPassword: '', confirmPassword: '' });
+      setPasswordOpen(false);
+      toast.success('Password changed successfully');
+      disconnectSocket();
+      dispatch(clearAuth());
+      navigate('/login', { replace: true });
+    },
+    onError: (err) => toast.error(err.response?.data?.message || 'Could not change password'),
+  });
+
+  if (isLoading) return <LoadingSkeleton rows={5} />;
+
+  const user = profile?.user || {};
+  const ownerAddress = profile?.address || {};
+  const business = profile?.businessDetails || {};
+  const payout = profile?.encryptedPayoutDetails || {};
+  const handleSave = (event) => {
+    event.preventDefault();
+    if ((form.address.lat === '') !== (form.address.lng === '')) {
+      toast.error('Enter both latitude and longitude, or use your current location');
       return;
     }
-    navigator.geolocation.getCurrentPosition(
-      ({ coords }) => {
-        setForm((current) => ({
-          ...current,
-          address: { ...current.address, lat: coords.latitude, lng: coords.longitude },
-        }));
-        toast.success('Current business location added to your profile');
-      },
-      () => toast.error('Could not access location. Check your browser permission and try again.'),
-      { enableHighAccuracy: true, timeout: 10000 }
-    );
-  };
-
-  const saveStep = (submit = false) => {
+    const { accountNumber, confirmAccountNumber, ...payoutFields } = form.payoutDetails;
     saveMutation.mutate({
-      ...form,
-      onboardingStep: step,
-      submitForVerification: submit,
+      name: form.name,
+      phone: form.phone,
+      alternatePhone: form.alternatePhone,
+      businessDetails: form.businessDetails,
+      address: {
+        ...form.address,
+        ...(form.address.lat !== '' && form.address.lng !== ''
+          ? { lat: Number(form.address.lat), lng: Number(form.address.lng) }
+          : {}),
+      },
+      taxDetails: form.taxDetails,
+      payoutDetails: {
+        ...payoutFields,
+        ...(accountNumber ? { accountNumber, confirmAccountNumber } : {}),
+      },
+      serviceAreas: form.serviceAreas.split(',').map((area) => area.trim()).filter(Boolean),
     });
   };
 
   return (
-    <div className="max-w-3xl space-y-6">
+    <div className="space-y-6">
       <PageHeader
-        title="Business Profile & Onboarding"
-        description="Complete all steps and submit for Super Admin verification before publishing equipment."
-        actions={profile?.verificationStatus && <StatusBadge status={profile.verificationStatus} />}
+        title="My Profile"
+        description="View and update your personal, business, address and payout information."
+        actions={
+          <button type="button" onClick={() => setEditing(true)} className="btn-primary">
+            <Pencil className="h-4 w-4" /> Edit Profile
+          </button>
+        }
       />
 
-      {profile?.rejectionReason && (
-        <div className="rounded-xl border border-[#DC2626]/30 bg-red-50 p-4 text-sm text-[#DC2626]">
-          <strong>Correction required:</strong> {profile.rejectionReason}
+      {isError && (
+        <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">
+          Could not load your profile. Refresh the page and try again.
         </div>
       )}
 
-      {/* Progress indicator */}
-      <div className="grid grid-cols-6 gap-2">
-        {STEPS.map((label, idx) => {
-          const s = idx + 1;
-          const active = s === step;
-          const done = s < step;
-          return (
+      <section className="card p-5 sm:p-6">
+        <div className="flex flex-col gap-5 sm:flex-row sm:items-center">
+          <div className="relative h-20 w-20 shrink-0">
+            {user.avatar ? (
+              <img src={user.avatar} alt={`${user.name || 'Owner'} profile`} className="h-20 w-20 rounded-full object-cover" />
+            ) : (
+              <div className="flex h-20 w-20 items-center justify-center rounded-full bg-[#EAF5E8] text-2xl font-bold text-[#287A3D]">
+                {user.name?.charAt(0)?.toUpperCase() || 'O'}
+              </div>
+            )}
             <button
-              key={label}
-              onClick={() => setStep(s)}
-              className={`rounded-lg border px-2 py-2 text-center text-xs font-semibold transition ${
-                active
-                  ? 'border-[#287A3D] bg-[#EAF5E8] text-[#287A3D]'
-                  : done
-                    ? 'border-[#287A3D]/40 bg-white text-[#287A3D]'
-                    : 'border-[#E3E9E1] bg-white text-[#647067]'
-              }`}
+              type="button"
+              onClick={() => avatarInputRef.current?.click()}
+              disabled={avatarMutation.isPending}
+              className="absolute -bottom-1 -right-1 rounded-full border border-[#E3E9E1] bg-white p-2 text-[#287A3D] shadow-sm hover:bg-[#EAF5E8]"
+              aria-label="Change profile picture"
             >
-              {s}. {label}
+              <Camera className="h-4 w-4" />
             </button>
-          );
-        })}
-      </div>
-
-      <div className="card p-6 space-y-4">
-        {step === 1 && (
-          <div className="space-y-3">
-            <h3 className="font-bold text-[#17221A]">Step 1: Personal Contact</h3>
-            <input aria-label="Full name" placeholder="Full name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} className="input-field" />
-            <input aria-label="Account email" value={profile?.user?.email || ''} readOnly className="input-field bg-[#F8FAF6] text-[#647067]" />
-            <input aria-label="Mobile number" placeholder="Mobile number" value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} className="input-field" />
             <input
-              placeholder="Alternate Mobile Number (optional)"
-              value={form.alternatePhone}
-              onChange={(e) => setForm({ ...form, alternatePhone: e.target.value })}
-              className="input-field"
+              ref={avatarInputRef}
+              type="file"
+              accept="image/jpeg,image/png,image/webp"
+              className="hidden"
+              onChange={(event) => {
+                const file = event.target.files?.[0];
+                if (file && file.size > 5 * 1024 * 1024) {
+                  toast.error('Profile image must be 5 MB or smaller');
+                } else if (file) {
+                  avatarMutation.mutate(file);
+                }
+                event.target.value = '';
+              }}
             />
           </div>
-        )}
-
-        {step === 2 && (
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <h3 className="sm:col-span-2 font-bold text-[#17221A]">Step 2: Business Information</h3>
-            <input placeholder="Shop / Business Name" value={form.businessDetails.businessName} onChange={(e) => setForm({ ...form, businessDetails: { ...form.businessDetails, businessName: e.target.value } })} className="input-field" />
-            <input placeholder="Legal Business Name" value={form.businessDetails.legalBusinessName} onChange={(e) => setForm({ ...form, businessDetails: { ...form.businessDetails, legalBusinessName: e.target.value } })} className="input-field" />
-            <select value={form.businessDetails.businessType} onChange={(e) => setForm({ ...form, businessDetails: { ...form.businessDetails, businessType: e.target.value } })} className="input-field">
-              {['Individual', 'Proprietorship', 'Partnership', 'LLP', 'Private Limited', 'Other'].map((t) => (
-                <option key={t} value={t}>{t}</option>
-              ))}
-            </select>
-            <input placeholder="Business Phone" value={form.businessDetails.phone} onChange={(e) => setForm({ ...form, businessDetails: { ...form.businessDetails, phone: e.target.value } })} className="input-field" />
-            <input placeholder="Business Email" value={form.businessDetails.email} onChange={(e) => setForm({ ...form, businessDetails: { ...form.businessDetails, email: e.target.value } })} className="input-field sm:col-span-2" />
-            <textarea rows="3" placeholder="Business Description" value={form.businessDetails.description} onChange={(e) => setForm({ ...form, businessDetails: { ...form.businessDetails, description: e.target.value } })} className="input-field sm:col-span-2" />
-          </div>
-        )}
-
-        {step === 3 && (
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <h3 className="sm:col-span-2 font-bold text-[#17221A]">Step 3: Business Address & Service Area</h3>
-            <input placeholder="Street Address" value={form.address.street} onChange={(e) => setForm({ ...form, address: { ...form.address, street: e.target.value } })} className="input-field sm:col-span-2" />
-            <input placeholder="Village / City" value={form.address.village} onChange={(e) => setForm({ ...form, address: { ...form.address, village: e.target.value } })} className="input-field" />
-            <input placeholder="District" value={form.address.district} onChange={(e) => setForm({ ...form, address: { ...form.address, district: e.target.value } })} className="input-field" />
-            <input placeholder="State" value={form.address.state} onChange={(e) => setForm({ ...form, address: { ...form.address, state: e.target.value } })} className="input-field" />
-            <input placeholder="Pincode" value={form.address.pincode} onChange={(e) => setForm({ ...form, address: { ...form.address, pincode: e.target.value } })} className="input-field" />
-            <input type="number" placeholder="Service Radius (km)" value={form.address.serviceRadiusKm} onChange={(e) => setForm({ ...form, address: { ...form.address, serviceRadiusKm: Number(e.target.value) } })} className="input-field" />
-            <div className="sm:col-span-2 flex items-center justify-between gap-3 rounded-lg bg-[#F8FAF6] p-3">
+          <div className="min-w-0 flex-1">
+            <h2 className="text-xl font-bold text-[#17221A]">{user.name || 'Rental Owner'}</h2>
+            <p className="mt-1 break-all text-sm text-[#647067]">{user.email || '—'}</p>
+            <div className="mt-2 flex flex-wrap items-center gap-2">
+              <StatusBadge status={user.accountStatus || 'ACTIVE'} />
               <span className="text-xs text-[#647067]">
-                {form.address.lat !== '' && form.address.lng !== ''
-                  ? `Location saved (${Number(form.address.lat).toFixed(4)}, ${Number(form.address.lng).toFixed(4)})`
-                  : 'Add your business location for nearby equipment discovery.'}
+                Joined {user.createdAt ? formatDateTime(user.createdAt) : '—'}
               </span>
-              <button type="button" onClick={detectLocation} className="btn-secondary shrink-0">Use Current Location</button>
             </div>
           </div>
-        )}
-
-        {step === 4 && (
-          <div className="space-y-3">
-            <h3 className="font-bold text-[#17221A]">Step 4: Tax & Verification Details</h3>
-            <label className="flex items-center gap-2 text-sm text-[#17221A]">
-              <input type="checkbox" checked={form.taxDetails.gstRegistered} onChange={(e) => setForm({ ...form, taxDetails: { ...form.taxDetails, gstRegistered: e.target.checked } })} />
-              GST Registered Business
-            </label>
-            {form.taxDetails.gstRegistered && (
-              <input placeholder="GSTIN (15 characters)" value={form.taxDetails.gstin} onChange={(e) => setForm({ ...form, taxDetails: { ...form.taxDetails, gstin: e.target.value.toUpperCase() } })} className="input-field" />
-            )}
-            <input placeholder="PAN (optional)" value={form.taxDetails.pan} onChange={(e) => setForm({ ...form, taxDetails: { ...form.taxDetails, pan: e.target.value.toUpperCase() } })} className="input-field" />
-            <p className="text-xs text-[#647067]">PAN, GSTIN, and uploaded certificates are stored privately and never exposed through public APIs.</p>
-          </div>
-        )}
-
-        {step === 5 && (
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <h3 className="sm:col-span-2 font-bold text-[#17221A]">Step 5: Encrypted Payout Details</h3>
-            <input placeholder="Account Holder Name" value={form.payoutDetails.accountHolderName} onChange={(e) => setForm({ ...form, payoutDetails: { ...form.payoutDetails, accountHolderName: e.target.value } })} className="input-field" />
-            <input placeholder="Bank Name" value={form.payoutDetails.bankName} onChange={(e) => setForm({ ...form, payoutDetails: { ...form.payoutDetails, bankName: e.target.value } })} className="input-field" />
-            <input placeholder="Account Number" value={form.payoutDetails.accountNumber} onChange={(e) => setForm({ ...form, payoutDetails: { ...form.payoutDetails, accountNumber: e.target.value } })} className="input-field" />
-            <input placeholder="Confirm Account Number" value={form.payoutDetails.confirmAccountNumber} onChange={(e) => setForm({ ...form, payoutDetails: { ...form.payoutDetails, confirmAccountNumber: e.target.value } })} className="input-field" />
-            <input placeholder="IFSC Code" value={form.payoutDetails.ifscCode} onChange={(e) => setForm({ ...form, payoutDetails: { ...form.payoutDetails, ifscCode: e.target.value.toUpperCase() } })} className="input-field" />
-            <input placeholder="UPI ID (optional)" value={form.payoutDetails.upiId} onChange={(e) => setForm({ ...form, payoutDetails: { ...form.payoutDetails, upiId: e.target.value } })} className="input-field" />
-          </div>
-        )}
-
-        {step === 6 && (
-          <div className="space-y-4">
-            <h3 className="font-bold text-[#17221A]">Step 6: Review & Submit</h3>
-            <div className="rounded-xl bg-[#F8FAF6] border border-[#E3E9E1] p-4 text-sm space-y-1">
-              <p><strong>Business:</strong> {form.businessDetails.businessName || '—'} ({form.businessDetails.businessType})</p>
-              <p><strong>Location:</strong> {form.address.village}, {form.address.district}, {form.address.state}</p>
-              <p><strong>Service Radius:</strong> {form.address.serviceRadiusKm} km</p>
-              <p><strong>Bank:</strong> {form.payoutDetails.bankName || '—'} {form.payoutDetails.ifscCode ? `(${form.payoutDetails.ifscCode})` : ''}</p>
-            </div>
-            <label className="flex items-start gap-2 text-sm text-[#17221A]">
-              <input type="checkbox" checked={form.termsAccepted} onChange={(e) => setForm({ ...form, termsAccepted: e.target.checked })} className="mt-1" />
-              I confirm that the business details submitted are accurate and agree to Dharti Agri Rental partner terms.
-            </label>
-          </div>
-        )}
-
-        <div className="flex items-center justify-between pt-4 border-t border-[#E3E9E1]">
-          <button disabled={step === 1} onClick={() => setStep((s) => s - 1)} className="btn-secondary">
-            <ChevronLeft className="h-4 w-4" /> Previous
-          </button>
-          <div className="flex gap-2">
-            <button onClick={() => saveStep(false)} className="btn-secondary">Save Draft</button>
-            {step < 6 ? (
-              <button onClick={() => setStep((s) => s + 1)} className="btn-primary">
-                Next <ChevronRight className="h-4 w-4" />
-              </button>
-            ) : (
-              <button disabled={!form.termsAccepted || saveMutation.isPending} onClick={() => saveStep(true)} className="btn-primary">
-                <CheckCircle2 className="h-4 w-4" /> Submit for Verification
-              </button>
-            )}
-          </div>
+          {avatarMutation.isPending && <span className="text-xs text-[#647067]" role="status">Uploading photo…</span>}
         </div>
+      </section>
+
+      <div className="grid gap-5 lg:grid-cols-2">
+        <section className="card p-5 sm:p-6">
+          <h2 className="mb-4 flex items-center gap-2 font-bold text-[#17221A]">
+            <ShieldCheck className="h-5 w-5 text-[#287A3D]" /> Personal Information
+          </h2>
+          <dl className="space-y-3 text-sm">
+            <ProfileRow label="Full name" value={user.name} />
+            <ProfileRow label="Email" value={user.email} />
+            <ProfileRow label="Phone" value={user.phone} />
+            <ProfileRow label="Alternate phone" value={profile?.alternatePhone} />
+            <ProfileRow label="Account status" value={user.accountStatus || 'ACTIVE'} />
+          </dl>
+        </section>
+
+        <section className="card p-5 sm:p-6">
+          <h2 className="mb-4 flex items-center gap-2 font-bold text-[#17221A]">
+            <Building2 className="h-5 w-5 text-[#287A3D]" /> Business Information
+          </h2>
+          <dl className="space-y-3 text-sm">
+            <ProfileRow label="Business name" value={business.businessName} />
+            <ProfileRow label="Legal name" value={business.legalBusinessName} />
+            <ProfileRow label="Business type" value={business.businessType} />
+            <ProfileRow label="Business category" value={business.category} />
+            <ProfileRow label="Business phone" value={business.phone} />
+            <ProfileRow label="Business email" value={business.email} />
+            <ProfileRow label="Description" value={business.description} />
+          </dl>
+        </section>
+
+        <section className="card p-5 sm:p-6">
+          <h2 className="mb-4 flex items-center gap-2 font-bold text-[#17221A]">
+            <MapPin className="h-5 w-5 text-[#287A3D]" /> Business Address & Rentals
+          </h2>
+          <dl className="space-y-3 text-sm">
+            <ProfileRow label="Address" value={[ownerAddress.street, ownerAddress.village].filter(Boolean).join(', ')} />
+            <ProfileRow label="District / State" value={[ownerAddress.district, ownerAddress.state, ownerAddress.pincode].filter(Boolean).join(', ')} />
+            <ProfileRow label="Service radius" value={ownerAddress.serviceRadiusKm ? `${ownerAddress.serviceRadiusKm} km` : ''} />
+            <ProfileRow label="Map coordinates" value={ownerAddress.location?.coordinates?.length === 2 ? `${ownerAddress.location.coordinates[1]}, ${ownerAddress.location.coordinates[0]}` : ''} />
+            <ProfileRow
+              label="Google Maps link"
+              value={ownerAddress.googleMapsLink ? (
+                <a href={ownerAddress.googleMapsLink} target="_blank" rel="noreferrer" className="text-[#287A3D] hover:underline">
+                  Open map
+                </a>
+              ) : ''}
+            />
+            <ProfileRow label="Service areas" value={(profile?.serviceAreas || []).join(', ')} />
+            <ProfileRow
+              label="Equipment listings"
+              value={listingsFailed ? 'Could not load listings' : listingsLoading ? 'Loading…' : String(listings.length)}
+            />
+            <ProfileRow
+              label="Rental listings"
+              value={listingsFailed ? 'Could not load listings' : listingsLoading ? 'Loading…' : listings.map((item) => item.name).join(', ')}
+            />
+          </dl>
+        </section>
+
+        <section className="card p-5 sm:p-6">
+          <h2 className="mb-4 flex items-center gap-2 font-bold text-[#17221A]">
+            <KeyRound className="h-5 w-5 text-[#287A3D]" /> Tax, Payout & Security
+          </h2>
+          <dl className="space-y-3 text-sm">
+            <ProfileRow label="GST registered" value={profile?.taxDetails?.gstRegistered ? 'Yes' : 'No'} />
+            <ProfileRow label="GSTIN" value={profile?.taxDetails?.gstin} />
+            <ProfileRow label="PAN" value={profile?.taxDetails?.pan} />
+            <ProfileRow label="Payout bank" value={payout.bankName} />
+            <ProfileRow label="Account holder" value={payout.accountHolderName} />
+            <ProfileRow label="Account number" value={payout.accountNumberMasked} />
+            <ProfileRow label="IFSC" value={payout.ifscCode} />
+            <ProfileRow label="UPI ID" value={payout.upiId} />
+            <ProfileRow label="Preferred payout method" value={payout.preferredMethod} />
+            <ProfileRow label="Registered on" value={user.createdAt ? formatDateTime(user.createdAt) : ''} />
+          </dl>
+          <button type="button" onClick={() => setPasswordOpen(true)} className="btn-secondary mt-5 w-full sm:w-auto">
+            Change Password
+          </button>
+        </section>
       </div>
+
+      {editing && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#17221A]/50 p-3 sm:p-6"
+          onMouseDown={(event) => event.target === event.currentTarget && setEditing(false)}
+        >
+          <section role="dialog" aria-modal="true" aria-labelledby="owner-edit-title" className="max-h-[92vh] w-full max-w-4xl overflow-y-auto rounded-2xl bg-white p-5 shadow-2xl sm:p-7">
+            <div className="mb-5 flex items-start justify-between gap-4">
+              <div>
+                <h2 id="owner-edit-title" className="text-xl font-bold text-[#17221A]">Edit My Profile</h2>
+                <p className="mt-1 text-sm text-[#647067]">Update your contact, business, address and payout details.</p>
+              </div>
+              <button type="button" onClick={() => setEditing(false)} className="rounded-lg p-2 text-[#647067] hover:bg-[#F8FAF6]" aria-label="Close profile editor">
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSave} className="space-y-6">
+              <div className="grid gap-4 sm:grid-cols-2">
+                <h3 className="sm:col-span-2 font-bold text-[#17221A]">Personal & Business</h3>
+                <TextInput label="Full name" required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
+                <TextInput label="Email address" type="email" value={user.email} readOnly />
+                <TextInput label="Phone number" value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} />
+                <TextInput label="Alternate phone" value={form.alternatePhone} onChange={(e) => setForm({ ...form, alternatePhone: e.target.value })} />
+                <TextInput label="Business name" required value={form.businessDetails.businessName} onChange={(e) => setForm({ ...form, businessDetails: { ...form.businessDetails, businessName: e.target.value } })} />
+                <TextInput label="Legal business name" value={form.businessDetails.legalBusinessName} onChange={(e) => setForm({ ...form, businessDetails: { ...form.businessDetails, legalBusinessName: e.target.value } })} />
+                <Field label="Business type">
+                  <select value={form.businessDetails.businessType} onChange={(e) => setForm({ ...form, businessDetails: { ...form.businessDetails, businessType: e.target.value } })} className="input-field mt-1">
+                    {['Individual', 'Proprietorship', 'Partnership', 'LLP', 'Private Limited', 'Other'].map((type) => <option key={type}>{type}</option>)}
+                  </select>
+                </Field>
+                <TextInput label="Business category" value={form.businessDetails.category} onChange={(e) => setForm({ ...form, businessDetails: { ...form.businessDetails, category: e.target.value } })} />
+                <TextInput label="Business phone" value={form.businessDetails.phone} onChange={(e) => setForm({ ...form, businessDetails: { ...form.businessDetails, phone: e.target.value } })} />
+                <TextInput label="Business email" type="email" value={form.businessDetails.email} onChange={(e) => setForm({ ...form, businessDetails: { ...form.businessDetails, email: e.target.value } })} />
+                <Field label="Business description" className="sm:col-span-2">
+                  <textarea rows={3} maxLength={1500} value={form.businessDetails.description} onChange={(e) => setForm({ ...form, businessDetails: { ...form.businessDetails, description: e.target.value } })} className="input-field mt-1" />
+                </Field>
+              </div>
+
+              <div className="grid gap-4 sm:grid-cols-2">
+                <h3 className="sm:col-span-2 font-bold text-[#17221A]">Business Address & Rental Area</h3>
+                <div className="sm:col-span-2">
+                  <button
+                    type="button"
+                    disabled={locating}
+                    onClick={() => {
+                      if (!navigator.geolocation) {
+                        toast.error('Location is not supported by this browser');
+                        return;
+                      }
+                      setLocating(true);
+                      navigator.geolocation.getCurrentPosition(
+                        ({ coords }) => {
+                          setForm((current) => ({
+                            ...current,
+                            address: { ...current.address, lat: coords.latitude, lng: coords.longitude },
+                          }));
+                          setLocating(false);
+                          toast.success('Current location captured');
+                        },
+                        (error) => {
+                          setLocating(false);
+                          toast.error(error.code === error.PERMISSION_DENIED
+                            ? 'Allow location access in your browser to use this feature'
+                            : 'Could not detect your location. Enter it manually.');
+                        },
+                        { enableHighAccuracy: true, timeout: 10000, maximumAge: 60000 }
+                      );
+                    }}
+                    className="btn-secondary"
+                  >
+                    <LocateFixed className="h-4 w-4" /> {locating ? 'Detecting…' : 'Use current location'}
+                  </button>
+                </div>
+                <TextInput label="Street address" value={form.address.street} onChange={(e) => setForm({ ...form, address: { ...form.address, street: e.target.value } })} />
+                <TextInput label="Village / city" value={form.address.village} onChange={(e) => setForm({ ...form, address: { ...form.address, village: e.target.value } })} />
+                <TextInput label="District" required value={form.address.district} onChange={(e) => setForm({ ...form, address: { ...form.address, district: e.target.value } })} />
+                <TextInput label="State" required value={form.address.state} onChange={(e) => setForm({ ...form, address: { ...form.address, state: e.target.value } })} />
+                <TextInput label="Pincode" value={form.address.pincode} onChange={(e) => setForm({ ...form, address: { ...form.address, pincode: e.target.value } })} />
+                <TextInput label="Google Maps link" type="url" value={form.address.googleMapsLink} onChange={(e) => setForm({ ...form, address: { ...form.address, googleMapsLink: e.target.value } })} />
+                <TextInput label="Latitude" type="number" step="any" min="-90" max="90" value={form.address.lat} onChange={(e) => setForm({ ...form, address: { ...form.address, lat: e.target.value } })} />
+                <TextInput label="Longitude" type="number" step="any" min="-180" max="180" value={form.address.lng} onChange={(e) => setForm({ ...form, address: { ...form.address, lng: e.target.value } })} />
+                <TextInput label="Service radius (km)" type="number" min="1" max="500" value={form.address.serviceRadiusKm} onChange={(e) => setForm({ ...form, address: { ...form.address, serviceRadiusKm: Number(e.target.value) } })} />
+                <TextInput label="Service areas (comma separated)" value={form.serviceAreas} onChange={(e) => setForm({ ...form, serviceAreas: e.target.value })} />
+              </div>
+
+              <div className="grid gap-4 sm:grid-cols-2">
+                <h3 className="sm:col-span-2 font-bold text-[#17221A]">Tax & Payout Information</h3>
+                <label className="flex items-center gap-2 text-sm text-[#17221A] sm:col-span-2">
+                  <input type="checkbox" checked={form.taxDetails.gstRegistered} onChange={(e) => setForm({ ...form, taxDetails: { ...form.taxDetails, gstRegistered: e.target.checked } })} />
+                  GST registered business
+                </label>
+                {form.taxDetails.gstRegistered && (
+                  <TextInput label="GSTIN" value={form.taxDetails.gstin} onChange={(e) => setForm({ ...form, taxDetails: { ...form.taxDetails, gstin: e.target.value.toUpperCase() } })} />
+                )}
+                <TextInput label="PAN" value={form.taxDetails.pan} onChange={(e) => setForm({ ...form, taxDetails: { ...form.taxDetails, pan: e.target.value.toUpperCase() } })} />
+                <TextInput label="Account holder" value={form.payoutDetails.accountHolderName} onChange={(e) => setForm({ ...form, payoutDetails: { ...form.payoutDetails, accountHolderName: e.target.value } })} />
+                <TextInput label="Bank name" value={form.payoutDetails.bankName} onChange={(e) => setForm({ ...form, payoutDetails: { ...form.payoutDetails, bankName: e.target.value } })} />
+                <TextInput label="IFSC" value={form.payoutDetails.ifscCode} onChange={(e) => setForm({ ...form, payoutDetails: { ...form.payoutDetails, ifscCode: e.target.value.toUpperCase() } })} />
+                <TextInput label="UPI ID" value={form.payoutDetails.upiId} onChange={(e) => setForm({ ...form, payoutDetails: { ...form.payoutDetails, upiId: e.target.value } })} />
+                <Field label="Preferred payout method">
+                  <select value={form.payoutDetails.preferredMethod} onChange={(e) => setForm({ ...form, payoutDetails: { ...form.payoutDetails, preferredMethod: e.target.value } })} className="input-field mt-1">
+                    <option value="BANK">Bank account</option>
+                    <option value="UPI">UPI</option>
+                  </select>
+                </Field>
+                <TextInput label="New bank account number (leave blank to keep saved)" value={form.payoutDetails.accountNumber} onChange={(e) => setForm({ ...form, payoutDetails: { ...form.payoutDetails, accountNumber: e.target.value } })} />
+                <TextInput label="Confirm new account number" value={form.payoutDetails.confirmAccountNumber} onChange={(e) => setForm({ ...form, payoutDetails: { ...form.payoutDetails, confirmAccountNumber: e.target.value } })} />
+                <p className="text-xs text-[#647067] sm:col-span-2">Saved account numbers are encrypted and only the masked value is displayed.</p>
+              </div>
+
+              <div className="flex justify-end gap-2 border-t border-[#E3E9E1] pt-4">
+                <button type="button" onClick={() => setEditing(false)} className="btn-secondary">Cancel</button>
+                <button type="submit" disabled={saveMutation.isPending} className="btn-primary">
+                  {saveMutation.isPending ? 'Saving…' : 'Save Changes'}
+                </button>
+              </div>
+            </form>
+          </section>
+        </div>
+      )}
+
+      {passwordOpen && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-[#17221A]/50 p-3">
+          <section role="dialog" aria-modal="true" aria-labelledby="change-password-title" className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl">
+            <div className="mb-5 flex items-center justify-between">
+              <h2 id="change-password-title" className="text-lg font-bold text-[#17221A]">Change Password</h2>
+              <button type="button" onClick={() => setPasswordOpen(false)} aria-label="Close change password dialog"><X className="h-5 w-5" /></button>
+            </div>
+            <form
+              className="space-y-4"
+              onSubmit={(event) => {
+                event.preventDefault();
+                if (passwords.newPassword !== passwords.confirmPassword) {
+                  toast.error('New passwords do not match');
+                  return;
+                }
+                passwordMutation.mutate({
+                  currentPassword: passwords.currentPassword,
+                  newPassword: passwords.newPassword,
+                });
+              }}
+            >
+              <TextInput label="Current password" type="password" required value={passwords.currentPassword} onChange={(e) => setPasswords({ ...passwords, currentPassword: e.target.value })} autoComplete="current-password" />
+              <TextInput label="New password" type="password" required minLength={8} value={passwords.newPassword} onChange={(e) => setPasswords({ ...passwords, newPassword: e.target.value })} autoComplete="new-password" />
+              <TextInput label="Confirm new password" type="password" required minLength={8} value={passwords.confirmPassword} onChange={(e) => setPasswords({ ...passwords, confirmPassword: e.target.value })} autoComplete="new-password" />
+              <button type="submit" disabled={passwordMutation.isPending} className="btn-primary w-full">
+                {passwordMutation.isPending ? 'Updating…' : 'Update Password'}
+              </button>
+            </form>
+          </section>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function ProfileRow({ label, value }) {
+  return (
+    <div className="flex flex-col gap-0.5 border-b border-[#E3E9E1]/70 pb-2 sm:flex-row sm:justify-between sm:gap-4">
+      <dt className="shrink-0 text-xs text-[#647067]">{label}</dt>
+      <dd className="break-words text-sm font-medium text-[#17221A] sm:text-right">{value || '—'}</dd>
     </div>
   );
 }

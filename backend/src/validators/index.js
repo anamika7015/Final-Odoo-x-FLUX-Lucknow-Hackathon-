@@ -17,8 +17,36 @@ export const googleAuthSchema = z.object({
 });
 
 export const adminLoginSchema = z.object({
-  email: z.string().email(),
+  email: z.string().trim().email().transform((value) => value.toLowerCase()),
   password: z.string().min(6),
+});
+
+const passwordSchema = z.string()
+  .min(8, 'Password must be at least 8 characters')
+  .refine((value) => Buffer.byteLength(value, 'utf8') <= 72, 'Password must be no more than 72 bytes');
+
+export const registerSchema = z.object({
+  name: z.string().trim().min(2, 'Name must be at least 2 characters').max(120),
+  email: z.string().trim().email().transform((value) => value.toLowerCase()),
+  password: passwordSchema,
+  role: z.enum(PUBLIC_SELECTABLE_ROLES),
+});
+
+export const forgotPasswordSchema = z.object({
+  email: z.string().trim().email().transform((value) => value.toLowerCase()),
+});
+
+export const resetPasswordSchema = z.object({
+  token: z.string().min(1),
+  password: passwordSchema,
+});
+
+export const changePasswordSchema = z.object({
+  currentPassword: z.string().min(1),
+  newPassword: passwordSchema,
+}).refine((value) => value.currentPassword !== value.newPassword, {
+  message: 'New password must be different from current password',
+  path: ['newPassword'],
 });
 
 export const selectRoleSchema = z.object({
@@ -101,7 +129,6 @@ export const ownerOnboardingSchema = z.object({
     .optional(),
   serviceAreas: z.array(z.string().trim()).optional(),
   termsAccepted: z.boolean().optional(),
-  submitForVerification: z.boolean().optional(),
 });
 
 export const equipmentCreateSchema = z.object({
@@ -134,6 +161,23 @@ export const equipmentCreateSchema = z.object({
   deliveryAvailable: z.boolean().optional(),
   rentalConditions: z.string().max(1000).optional(),
   initialUnits: z.coerce.number().int().min(1).max(25).optional(),
+});
+
+export const equipmentUpdateSchema = z.object({
+  name: z.string().min(3).max(140).optional(),
+  brand: z.string().max(80).optional(),
+  model: z.string().max(80).optional(),
+  manufacturingYear: z.coerce.number().min(1980).max(2030).optional(),
+  description: z.string().min(10).max(3000).optional(),
+  specifications: z.record(z.string()).optional(),
+  horsepowerOrCapacity: z.string().max(80).optional(),
+  pricing: equipmentCreateSchema.shape.pricing.partial().optional(),
+  location: equipmentCreateSchema.shape.location.partial().optional(),
+  serviceAreas: z.array(z.string()).optional(),
+  operatorIncluded: z.boolean().optional(),
+  dieselIncluded: z.boolean().optional(),
+  deliveryAvailable: z.boolean().optional(),
+  rentalConditions: z.string().max(1000).optional(),
 });
 
 export const bookingCreateSchema = z.object({

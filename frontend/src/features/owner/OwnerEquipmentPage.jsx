@@ -42,7 +42,7 @@ export function OwnerEquipmentPage() {
         <EmptyState
           icon={Tractor}
           title="No equipment listed yet"
-          description="Add your first tractor, harvester, or tool after business approval."
+          description="Add your first tractor, harvester, or tool to make it available for rental."
           action={<Link to="/owner/equipment/new" className="btn-primary">Add Equipment</Link>}
         />
       ) : (
@@ -166,7 +166,7 @@ export function OwnerAddEquipmentPage() {
         }
       }
 
-      toast.success('Equipment submitted for Super Admin approval');
+      toast.success('Equipment listing created');
       navigate('/owner/equipment');
     } catch (err) {
       toast.error(err.response?.data?.message || 'Failed to create equipment');

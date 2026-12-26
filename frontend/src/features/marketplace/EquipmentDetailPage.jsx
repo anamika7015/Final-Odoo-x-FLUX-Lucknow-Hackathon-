@@ -299,7 +299,7 @@ export function EquipmentDetailPage() {
                   </div>
                   <div>
                     <p className="text-sm font-bold text-[#17221A]">
-                      {owner.businessDetails?.businessName || 'Verified Rental Partner'}
+                      {owner.businessDetails?.businessName || 'Rental Partner'}
                     </p>
                     <p className="text-xs text-[#647067]">
                       Service radius: {owner.address?.serviceRadiusKm || 25} km •{' '}

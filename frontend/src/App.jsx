@@ -9,6 +9,9 @@ import { DashboardLayout } from '@/layouts/DashboardLayout';
 import { ProtectedRoute } from '@/routes/ProtectedRoute';
 
 const LoginPage = lazy(() => import('@/features/auth/LoginPage').then((m) => ({ default: m.LoginPage })));
+const RegisterPage = lazy(() => import('@/features/auth/AuthForms').then((m) => ({ default: m.RegisterPage })));
+const ForgotPasswordPage = lazy(() => import('@/features/auth/AuthForms').then((m) => ({ default: m.ForgotPasswordPage })));
+const ResetPasswordPage = lazy(() => import('@/features/auth/AuthForms').then((m) => ({ default: m.ResetPasswordPage })));
 const HomePage = lazy(() => import('@/features/marketplace/HomePage').then((m) => ({ default: m.HomePage })));
 const MarketplacePage = lazy(() => import('@/features/marketplace/MarketplacePage').then((m) => ({ default: m.MarketplacePage })));
 const EquipmentDetailPage = lazy(() => import('@/features/marketplace/EquipmentDetailPage').then((m) => ({ default: m.EquipmentDetailPage })));
@@ -91,6 +94,9 @@ export default function App() {
         </Route>
 
         <Route path="/login" element={<RouteContent><LoginPage /></RouteContent>} />
+        <Route path="/register" element={<RouteContent><RegisterPage /></RouteContent>} />
+        <Route path="/forgot-password" element={<RouteContent><ForgotPasswordPage /></RouteContent>} />
+        <Route path="/reset-password" element={<RouteContent><ResetPasswordPage /></RouteContent>} />
 
         {/* Authenticated Dashboard routes */}
         <Route
@@ -135,7 +141,7 @@ export default function App() {
           <Route path="/admin/dashboard" element={<ProtectedRoute allowedRoles={['SUPER_ADMIN']}><AdminDashboard /></ProtectedRoute>} />
           <Route path="/admin/farmers" element={<ProtectedRoute allowedRoles={['SUPER_ADMIN']}><AdminFarmersView /></ProtectedRoute>} />
           <Route path="/admin/owners" element={<ProtectedRoute allowedRoles={['SUPER_ADMIN']}><AdminOwnersPage /></ProtectedRoute>} />
-          <Route path="/admin/verifications" element={<ProtectedRoute allowedRoles={['SUPER_ADMIN']}><AdminOwnersPage /></ProtectedRoute>} />
+          <Route path="/admin/verifications" element={<Navigate to="/admin/owners" replace />} />
           <Route path="/admin/operators" element={<ProtectedRoute allowedRoles={['SUPER_ADMIN']}><AdminFarmersView /></ProtectedRoute>} />
           <Route path="/admin/equipment" element={<ProtectedRoute allowedRoles={['SUPER_ADMIN']}><AdminEquipmentPage /></ProtectedRoute>} />
           <Route path="/admin/categories" element={<ProtectedRoute allowedRoles={['SUPER_ADMIN']}><AdminEquipmentPage /></ProtectedRoute>} />

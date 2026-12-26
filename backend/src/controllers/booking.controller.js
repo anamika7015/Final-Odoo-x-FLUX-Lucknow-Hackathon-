@@ -1,5 +1,6 @@
 import { env } from '../config/env.js';
 import {
+  ACCOUNT_STATUS,
   BOOKING_STATUS,
   EQUIPMENT_STATUS,
   NOTIFICATION_TYPES,
@@ -14,6 +15,7 @@ import {
   EquipmentUnit,
   FarmerField,
   OwnerProfile,
+  User,
 } from '../models/index.js';
 import {
   calculateBillableQuantity,
@@ -39,6 +41,14 @@ export const createBooking = asyncHandler(async (req, res) => {
 
   const listing = await EquipmentListing.findById(equipmentId).lean();
   if (!listing || listing.status !== EQUIPMENT_STATUS.APPROVED) {
+    throw new ApiError(404, 'Equipment listing is not available for booking');
+  }
+  const ownerIsActive = await User.exists({
+    _id: listing.ownerId,
+    role: ROLES.OWNER,
+    accountStatus: ACCOUNT_STATUS.ACTIVE,
+  });
+  if (!ownerIsActive) {
     throw new ApiError(404, 'Equipment listing is not available for booking');
   }
 

@@ -3,9 +3,11 @@ import { ROLES } from '../constants/index.js';
 import {
   approveEquipment,
   createCategory,
+  deleteAdminListing,
+  deleteOwner,
   getAdminDashboard,
   getAdminReports,
-  getOwnerVerificationDocuments,
+  getOwnerDetails,
   listAdminBookings,
   listAdminEquipment,
   listAdminOperators,
@@ -13,8 +15,9 @@ import {
   listFarmers,
   listOwners,
   updateCategory,
+  updateListingVisibility,
+  updateOwnerAccountStatus,
   updateUserStatus,
-  verifyOwner,
 } from '../controllers/admin.controller.js';
 import { authenticate, authorize } from '../middleware/auth.js';
 
@@ -25,11 +28,14 @@ router.use(authenticate, authorize(ROLES.SUPER_ADMIN));
 router.get('/dashboard', getAdminDashboard);
 router.get('/farmers', listFarmers);
 router.get('/owners', listOwners);
-router.get('/owners/:id/documents', getOwnerVerificationDocuments);
-router.patch('/owners/:id/verify', verifyOwner);
+router.get('/owners/:id', getOwnerDetails);
+router.patch('/owners/:id/status', updateOwnerAccountStatus);
+router.delete('/owners/:id', deleteOwner);
 router.get('/operators', listAdminOperators);
 router.get('/equipment', listAdminEquipment);
 router.patch('/equipment/:id/approve', approveEquipment);
+router.patch('/equipment/:id/visibility', updateListingVisibility);
+router.delete('/equipment/:id', deleteAdminListing);
 router.post('/categories', createCategory);
 router.patch('/categories/:id', updateCategory);
 router.get('/bookings', listAdminBookings);

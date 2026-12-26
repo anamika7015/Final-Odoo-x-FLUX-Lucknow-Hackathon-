@@ -10,7 +10,6 @@ import {
   PRICING_UNITS,
   ROLES,
   UNIT_AVAILABILITY,
-  VERIFICATION_STATUS,
 } from '../src/constants/index.js';
 import {
   Booking,
@@ -90,6 +89,10 @@ const CATEGORIES = [
 ];
 
 async function seed() {
+  const adminPassword = process.env.ADMIN_SEED_PASSWORD;
+  if (!adminPassword) {
+    throw new Error('ADMIN_SEED_PASSWORD must be set before seeding the Super Admin account');
+  }
   await connectDB();
   console.log('[SEED] Seeding Dharti Agri Rental database (Indore demo dataset)...');
 
@@ -104,12 +107,11 @@ async function seed() {
     categoryMap.set(cat.slug, doc);
   }
 
-  // 2. Seed Users (Super Admin, Demo Farmer, Approved Owner, Pending Owner, Operator)
-  const adminPassword = process.env.ADMIN_SEED_PASSWORD || 'ChangeMe@2026!';
+  // 2. Seed Users (Super Admin, Demo Farmer, Rental Owner, Operator)
   const demoPasswordHash = await bcrypt.hash('Demo@2026!', 10);
   const adminHash = await bcrypt.hash(adminPassword, 10);
 
-  const adminUser = await User.findOneAndUpdate(
+  await User.findOneAndUpdate(
     { email: (process.env.ADMIN_SEED_EMAIL || 'admin@dhartiagrirental.in').toLowerCase() },
     {
       $setOnInsert: {
@@ -214,9 +216,6 @@ async function seed() {
           location: { type: 'Point', coordinates: [75.8312, 22.9767] },
         },
         serviceAreas: ['Indore', 'Sanwer', 'Depalpur', 'Mhow', 'Rau'],
-        verificationStatus: VERIFICATION_STATUS.APPROVED,
-        verifiedAt: new Date(),
-        verifiedBy: adminUser._id,
         onboardingStep: 6,
         termsAccepted: true,
       },

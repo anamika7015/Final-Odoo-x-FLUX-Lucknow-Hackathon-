@@ -44,7 +44,7 @@ export function EquipmentCard({ item }) {
 
         <div className="mt-1 flex items-center gap-1.5 text-xs text-[#647067]">
           <ShieldCheck className="h-3.5 w-3.5 text-[#287A3D] shrink-0" />
-          <span className="truncate">{item.ownerBusiness?.businessName || 'Verified Rental Partner'}</span>
+          <span className="truncate">{item.ownerBusiness?.businessName || 'Rental Partner'}</span>
         </div>
 
         <div className="mt-1 flex items-center gap-1.5 text-xs text-[#647067]">

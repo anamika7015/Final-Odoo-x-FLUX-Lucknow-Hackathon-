@@ -19,9 +19,12 @@ export async function authenticate(req, _res, next) {
       throw new ApiError(401, 'Authentication required');
     }
     const payload = jwt.verify(token, env.jwtAccessSecret);
-    const user = await User.findById(payload.sub).lean();
+    const user = await User.findById(payload.sub).select('+authVersion').lean();
     if (!user) {
       throw new ApiError(401, 'User account not found');
+    }
+    if ((payload.authVersion || 0) !== (user.authVersion || 0)) {
+      throw new ApiError(401, 'Session expired. Please sign in again.');
     }
     if (user.accountStatus === ACCOUNT_STATUS.SUSPENDED) {
       throw new ApiError(403, 'Your account has been suspended. Contact support.');

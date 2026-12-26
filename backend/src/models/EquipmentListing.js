@@ -57,7 +57,7 @@ const equipmentListingSchema = new mongoose.Schema(
     status: {
       type: String,
       enum: Object.values(EQUIPMENT_STATUS),
-      default: EQUIPMENT_STATUS.PENDING_APPROVAL,
+      default: EQUIPMENT_STATUS.APPROVED,
       index: true,
     },
     rejectionReason: { type: String, trim: true },

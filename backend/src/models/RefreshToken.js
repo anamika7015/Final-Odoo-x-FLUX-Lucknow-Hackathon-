@@ -4,6 +4,7 @@ const refreshTokenSchema = new mongoose.Schema(
   {
     userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true, index: true },
     tokenHash: { type: String, required: true },
+    authVersion: { type: Number, default: 0 },
     userAgent: { type: String, default: '' },
     ipAddress: { type: String, default: '' },
     expiresAt: { type: Date, required: true, index: true },

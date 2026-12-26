@@ -1,6 +1,13 @@
 import mongoose from 'mongoose';
-import { ACTIVE_HOLD_STATUSES, BOOKING_STATUS, EQUIPMENT_STATUS, UNIT_AVAILABILITY, VERIFICATION_STATUS } from '../constants/index.js';
-import { Booking, EquipmentCategory, EquipmentListing, EquipmentUnit, OwnerProfile } from '../models/index.js';
+import {
+  ACCOUNT_STATUS,
+  ACTIVE_HOLD_STATUSES,
+  BOOKING_STATUS,
+  EQUIPMENT_STATUS,
+  ROLES,
+  UNIT_AVAILABILITY,
+} from '../constants/index.js';
+import { Booking, EquipmentCategory, EquipmentListing, EquipmentUnit, OwnerProfile, User } from '../models/index.js';
 import { countAvailableUnits } from '../services/booking.service.js';
 import { ApiError, asyncHandler, buildPagination, sendSuccess } from '../utils/api.js';
 
@@ -28,6 +35,8 @@ export const listPublicEquipment = asyncHandler(async (req, res) => {
   } = req.query;
 
   const filter = { status: EQUIPMENT_STATUS.APPROVED };
+  const inactiveOwnerIds = await getInactiveOwnerIds();
+  if (inactiveOwnerIds.length) filter.ownerId = { $nin: inactiveOwnerIds };
   const hasCoordinates = lat !== undefined && lng !== undefined;
   const latitude = Number(lat);
   const longitude = Number(lng);
@@ -160,7 +169,7 @@ export const listPublicEquipment = asyncHandler(async (req, res) => {
   const listingIds = items.map((i) => i._id);
   const [owners, unitCounts] = await Promise.all([
     OwnerProfile.find({ userId: { $in: ownerIds } })
-      .select('userId businessDetails.businessName address.district address.state verificationStatus')
+      .select('userId businessDetails.businessName address.district address.state')
       .lean(),
     EquipmentUnit.find({
       listingId: { $in: listingIds },
@@ -206,8 +215,7 @@ export const listPublicEquipment = asyncHandler(async (req, res) => {
       ...(distanceKm !== undefined ? { distanceKm: Number(distanceKm.toFixed(1)) } : {}),
       ownerBusiness: {
         ownerId: item.ownerId,
-        businessName: owner?.businessDetails?.businessName || 'Verified Rental Partner',
-        verified: owner?.verificationStatus === VERIFICATION_STATUS.APPROVED,
+        businessName: owner?.businessDetails?.businessName || 'Rental Partner',
       },
       availability: {
         totalUnits: unitStats.totalUnits,
@@ -224,7 +232,11 @@ export const listPublicEquipment = asyncHandler(async (req, res) => {
 });
 
 export const getFeaturedEquipment = asyncHandler(async (_req, res) => {
-  const items = await EquipmentListing.find({ status: EQUIPMENT_STATUS.APPROVED })
+  const inactiveOwnerIds = await getInactiveOwnerIds();
+  const items = await EquipmentListing.find({
+    status: EQUIPMENT_STATUS.APPROVED,
+    ...(inactiveOwnerIds.length ? { ownerId: { $nin: inactiveOwnerIds } } : {}),
+  })
     .populate('categoryId', 'name slug')
     .sort({ isFeatured: -1, createdAt: -1 })
     .limit(8)
@@ -232,7 +244,7 @@ export const getFeaturedEquipment = asyncHandler(async (_req, res) => {
 
   const ownerIds = [...new Set(items.map((i) => String(i.ownerId)))];
   const owners = await OwnerProfile.find({ userId: { $in: ownerIds } })
-    .select('userId businessDetails.businessName verificationStatus')
+    .select('userId businessDetails.businessName')
     .lean();
   const ownerMap = new Map(owners.map((o) => [String(o.userId), o]));
 
@@ -241,7 +253,6 @@ export const getFeaturedEquipment = asyncHandler(async (_req, res) => {
     ownerBusiness: {
       ownerId: item.ownerId,
       businessName: ownerMap.get(String(item.ownerId))?.businessDetails?.businessName || 'Dharti Partner',
-      verified: ownerMap.get(String(item.ownerId))?.verificationStatus === VERIFICATION_STATUS.APPROVED,
     },
   }));
 
@@ -249,7 +260,12 @@ export const getFeaturedEquipment = asyncHandler(async (_req, res) => {
 });
 
 export const getEquipmentDetail = asyncHandler(async (req, res) => {
-  const item = await EquipmentListing.findById(req.params.id).populate('categoryId', 'name slug description').lean();
+  const inactiveOwnerIds = await getInactiveOwnerIds();
+  const item = await EquipmentListing.findOne({
+    _id: req.params.id,
+    status: EQUIPMENT_STATUS.APPROVED,
+    ...(inactiveOwnerIds.length ? { ownerId: { $nin: inactiveOwnerIds } } : {}),
+  }).populate('categoryId', 'name slug description').lean();
   if (!item || item.status !== EQUIPMENT_STATUS.APPROVED) {
     throw new ApiError(404, 'Equipment listing not found');
   }
@@ -257,7 +273,7 @@ export const getEquipmentDetail = asyncHandler(async (req, res) => {
   const now = new Date();
   const [owner, units, similar] = await Promise.all([
     OwnerProfile.findOne({ userId: item.ownerId })
-      .select('userId businessDetails address.village address.district address.state address.serviceRadiusKm serviceAreas verificationStatus')
+      .select('userId businessDetails address.village address.district address.state address.serviceRadiusKm serviceAreas')
       .lean(),
     EquipmentUnit.find({
       listingId: item._id,
@@ -269,6 +285,7 @@ export const getEquipmentDetail = asyncHandler(async (req, res) => {
       _id: { $ne: item._id },
       categoryId: item.categoryId._id,
       status: EQUIPMENT_STATUS.APPROVED,
+      ...(inactiveOwnerIds.length ? { ownerId: { $nin: inactiveOwnerIds } } : {}),
     })
       .select('name images pricing location operatorIncluded deliveryAvailable')
       .limit(4)
@@ -351,11 +368,17 @@ function haversineDistanceKm(lat1, lng1, lat2, lng2) {
 }
 
 export const getPublicOwnerProfile = asyncHandler(async (req, res) => {
+  const account = await User.findOne({
+    _id: req.params.id,
+    role: ROLES.OWNER,
+    accountStatus: ACCOUNT_STATUS.ACTIVE,
+  }).select('_id').lean();
+  if (!account) throw new ApiError(404, 'Rental partner not found');
+
   const owner = await OwnerProfile.findOne({
     userId: req.params.id,
-    verificationStatus: VERIFICATION_STATUS.APPROVED,
   })
-    .select('userId businessDetails address.village address.district address.state address.serviceRadiusKm serviceAreas verificationStatus')
+    .select('userId businessDetails address.village address.district address.state address.serviceRadiusKm serviceAreas')
     .lean();
 
   if (!owner) throw new ApiError(404, 'Rental partner not found');
@@ -369,3 +392,10 @@ export const getPublicOwnerProfile = asyncHandler(async (req, res) => {
 
   return sendSuccess(res, { message: 'Owner public profile fetched', data: { owner, listings } });
 });
+
+async function getInactiveOwnerIds() {
+  return User.find({
+    role: ROLES.OWNER,
+    accountStatus: { $ne: ACCOUNT_STATUS.ACTIVE },
+  }).distinct('_id');
+}

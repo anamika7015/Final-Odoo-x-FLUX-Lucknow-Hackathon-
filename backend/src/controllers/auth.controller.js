@@ -1,15 +1,20 @@
 import bcrypt from 'bcryptjs';
+import crypto from 'crypto';
 import { OAuth2Client } from 'google-auth-library';
 import { env } from '../config/env.js';
 import { ACCOUNT_STATUS, NOTIFICATION_TYPES, ROLES } from '../constants/index.js';
 import { FarmerProfile, OperatorProfile, OwnerProfile, User } from '../models/index.js';
 import { logAudit } from '../services/audit.service.js';
+import { sendEmail } from '../services/email.service.js';
 import { createNotification } from '../services/notification.service.js';
+import { passwordResetEmail } from '../templates/passwordResetEmail.js';
+import { sha256 } from '../utils/crypto.js';
 import {
   clearRefreshCookie,
   issueRefreshToken,
   REFRESH_COOKIE_NAME,
   revokeRefreshToken,
+  revokeAllRefreshTokens,
   rotateRefreshToken,
   setRefreshCookie,
   signAccessToken,
@@ -17,6 +22,8 @@ import {
 import { ApiError, asyncHandler, sendSuccess } from '../utils/api.js';
 
 const googleClient = new OAuth2Client(env.googleClientId || undefined);
+const PASSWORD_RESET_TTL_MS = 60 * 60 * 1000;
+const GENERIC_RESET_RESPONSE = 'If an account exists for that email, password reset instructions have been sent.';
 
 function sanitizeUser(user) {
   return {
@@ -56,7 +63,7 @@ export const googleAuth = asyncHandler(async (req, res) => {
   }
 
   const email = payload.email.toLowerCase();
-  let user = await User.findOne({ $or: [{ googleId: payload.sub }, { email }] });
+  let user = await User.findOne({ $or: [{ googleId: payload.sub }, { email }] }).select('+authVersion');
   let isNewUser = false;
 
   if (!user) {
@@ -94,6 +101,7 @@ export const googleAuth = asyncHandler(async (req, res) => {
   const accessToken = signAccessToken(user);
   const refresh = await issueRefreshToken({
     userId: user._id,
+    authVersion: user.authVersion || 0,
     userAgent: req.headers['user-agent'] || '',
     ipAddress: req.ip || '',
   });
@@ -115,10 +123,45 @@ export const googleAuth = asyncHandler(async (req, res) => {
   });
 });
 
-// Local login exclusively for seeded Super Admin and Operator accounts
+export const register = asyncHandler(async (req, res) => {
+  const { name, email, password, role } = req.body;
+  const passwordHash = await bcrypt.hash(password, 12);
+  let user;
+  try {
+    user = await User.create({
+      name,
+      email,
+      passwordHash,
+      role,
+      roleSelected: true,
+      profileCompleted: false,
+      accountStatus: ACCOUNT_STATUS.ACTIVE,
+      lastLoginAt: new Date(),
+    });
+  } catch (error) {
+    if (error?.code === 11000) throw new ApiError(409, 'An account with this email already exists');
+    throw error;
+  }
+
+  const accessToken = signAccessToken(user);
+  const refresh = await issueRefreshToken({
+    userId: user._id,
+    authVersion: user.authVersion || 0,
+    userAgent: req.headers['user-agent'] || '',
+    ipAddress: req.ip || '',
+  });
+  setRefreshCookie(res, refresh.rawToken, refresh.expiresAt);
+
+  return sendSuccess(res, {
+    statusCode: 201,
+    message: 'Account created successfully',
+    data: { accessToken, user: sanitizeUser(user), isNewUser: true },
+  });
+});
+
 export const localLogin = asyncHandler(async (req, res) => {
   const { email, password } = req.body;
-  const user = await User.findOne({ email: email.toLowerCase() }).select('+passwordHash');
+  const user = await User.findOne({ email: email.toLowerCase() }).select('+passwordHash +authVersion');
   if (!user || !user.passwordHash) {
     throw new ApiError(401, 'Invalid email or password');
   }
@@ -140,9 +183,11 @@ export const localLogin = asyncHandler(async (req, res) => {
   const accessToken = signAccessToken(user);
   const refresh = await issueRefreshToken({
     userId: user._id,
+    authVersion: user.authVersion || 0,
     userAgent: req.headers['user-agent'] || '',
     ipAddress: req.ip || '',
   });
+
   setRefreshCookie(res, refresh.rawToken, refresh.expiresAt);
 
   return sendSuccess(res, {
@@ -151,9 +196,83 @@ export const localLogin = asyncHandler(async (req, res) => {
   });
 });
 
+export const forgotPassword = asyncHandler(async (req, res) => {
+  const user = await User.findOne({ email: req.body.email })
+    .select('+passwordHash +passwordResetTokenHash +passwordResetExpiresAt');
+  if (user && user.passwordHash) {
+    const rawToken = crypto.randomBytes(32).toString('hex');
+    user.passwordResetTokenHash = sha256(rawToken);
+    user.passwordResetExpiresAt = new Date(Date.now() + PASSWORD_RESET_TTL_MS);
+    await user.save();
+
+    const resetUrl = new URL('/reset-password', env.clientUrl);
+    resetUrl.searchParams.set('token', rawToken);
+    const message = passwordResetEmail({ name: user.name, resetUrl: resetUrl.toString() });
+    const delivery = await sendEmail({ to: user.email, ...message });
+    if (!delivery.sent) {
+      console.warn('[Auth] Password reset email was not sent', {
+        userId: String(user._id),
+        reason: delivery.skipped ? 'email delivery is not configured' : delivery.error,
+      });
+    }
+  }
+  return sendSuccess(res, { message: GENERIC_RESET_RESPONSE });
+});
+
+export const resetPassword = asyncHandler(async (req, res) => {
+  const { token, password } = req.body;
+  const tokenHash = sha256(token);
+  const user = await User.findOne({
+    passwordResetTokenHash: tokenHash,
+    passwordResetExpiresAt: { $gt: new Date() },
+  }).select('+passwordResetTokenHash +passwordResetExpiresAt');
+  if (!user) throw new ApiError(400, 'This password reset link is invalid or has expired');
+
+  const passwordHash = await bcrypt.hash(password, 12);
+  const updated = await User.findOneAndUpdate(
+    {
+      _id: user._id,
+      passwordResetTokenHash: tokenHash,
+      passwordResetExpiresAt: { $gt: new Date() },
+    },
+    {
+      $set: { passwordHash },
+      $unset: { passwordResetTokenHash: 1, passwordResetExpiresAt: 1 },
+      $inc: { authVersion: 1 },
+    },
+    { new: true }
+  );
+  if (!updated) throw new ApiError(400, 'This password reset link is invalid or has expired');
+
+  await revokeAllRefreshTokens(user._id);
+  clearRefreshCookie(res);
+  return sendSuccess(res, { message: 'Password reset successfully. Please sign in with your new password.' });
+});
+
+export const changePassword = asyncHandler(async (req, res) => {
+  const user = await User.findById(req.user._id).select('+passwordHash');
+  if (!user?.passwordHash) {
+    throw new ApiError(400, 'Password change is not available for this account');
+  }
+  if (!(await bcrypt.compare(req.body.currentPassword, user.passwordHash))) {
+    throw new ApiError(400, 'Current password is incorrect');
+  }
+
+  const passwordHash = await bcrypt.hash(req.body.newPassword, 12);
+  const changed = await User.updateOne(
+    { _id: user._id, passwordHash: user.passwordHash },
+    { $set: { passwordHash }, $inc: { authVersion: 1 } }
+  );
+  if (!changed.modifiedCount) throw new ApiError(409, 'Password changed concurrently. Please try again.');
+
+  await revokeAllRefreshTokens(user._id);
+  clearRefreshCookie(res);
+  return sendSuccess(res, { message: 'Password changed successfully. Please sign in again.' });
+});
+
 export const selectRole = asyncHandler(async (req, res) => {
   const { role } = req.body;
-  const user = await User.findById(req.user._id);
+  const user = await User.findById(req.user._id).select('+authVersion');
   if (!user) throw new ApiError(404, 'User not found');
   if (user.role === ROLES.SUPER_ADMIN || user.role === ROLES.OPERATOR) {
     throw new ApiError(403, 'Role cannot be changed for this account');
@@ -188,8 +307,10 @@ export const refreshSession = asyncHandler(async (req, res) => {
     throw new ApiError(401, 'Invalid or expired refresh token');
   }
 
-  const user = await User.findById(rotated.userId).lean();
-  if (!user || user.accountStatus === ACCOUNT_STATUS.SUSPENDED) {
+  const user = await User.findById(rotated.userId).select('+authVersion').lean();
+  if (!user || user.accountStatus === ACCOUNT_STATUS.SUSPENDED
+    || (rotated.authVersion || 0) !== (user.authVersion || 0)) {
+    if (rotated.rawToken) await revokeRefreshToken(rotated.rawToken);
     clearRefreshCookie(res);
     throw new ApiError(401, 'Account unavailable');
   }

@@ -8,7 +8,11 @@ const userSchema = new mongoose.Schema(
     email: { type: String, required: true, trim: true, lowercase: true },
     phone: { type: String, trim: true },
     avatar: { type: String, trim: true, default: '' },
+    avatarPublicId: { type: String, trim: true, default: '', select: false },
     passwordHash: { type: String, select: false },
+    passwordResetTokenHash: { type: String, select: false },
+    passwordResetExpiresAt: { type: Date, select: false },
+    authVersion: { type: Number, default: 0, select: false },
     role: {
       type: String,
       enum: Object.values(ROLES),

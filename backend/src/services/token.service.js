@@ -16,19 +16,20 @@ function parseDurationToMs(str) {
 
 export function signAccessToken(user) {
   return jwt.sign(
-    { sub: String(user._id), role: user.role, email: user.email },
+    { sub: String(user._id), role: user.role, email: user.email, authVersion: user.authVersion || 0 },
     env.jwtAccessSecret,
     { expiresIn: env.jwtAccessExpiresIn }
   );
 }
 
-export async function issueRefreshToken({ userId, userAgent = '', ipAddress = '' }) {
+export async function issueRefreshToken({ userId, authVersion = 0, userAgent = '', ipAddress = '' }) {
   const rawToken = crypto.randomBytes(48).toString('hex');
   const tokenHash = sha256(rawToken);
   const expiresAt = new Date(Date.now() + parseDurationToMs(env.jwtRefreshExpiresIn));
 
   await RefreshToken.create({
     userId,
+    authVersion,
     tokenHash,
     userAgent,
     ipAddress,
@@ -65,16 +66,28 @@ export async function rotateRefreshToken({ rawToken, userAgent = '', ipAddress =
     return null;
   }
 
-  const next = await issueRefreshToken({ userId: stored.userId, userAgent, ipAddress });
+  const next = await issueRefreshToken({
+    userId: stored.userId,
+    authVersion: stored.authVersion || 0,
+    userAgent,
+    ipAddress,
+  });
   stored.revokedAt = new Date();
   stored.replacedByHash = next.tokenHash;
   await stored.save();
 
-  return { userId: stored.userId, ...next };
+  return { userId: stored.userId, authVersion: stored.authVersion || 0, ...next };
 }
 
 export async function revokeRefreshToken(rawToken) {
   if (!rawToken) return;
   const tokenHash = sha256(rawToken);
   await RefreshToken.updateOne({ tokenHash, revokedAt: null }, { $set: { revokedAt: new Date() } });
+}
+
+export async function revokeAllRefreshTokens(userId) {
+  await RefreshToken.updateMany(
+    { userId, revokedAt: null },
+    { $set: { revokedAt: new Date() } }
+  );
 }
