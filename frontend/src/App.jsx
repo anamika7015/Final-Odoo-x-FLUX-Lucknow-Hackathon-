@@ -20,6 +20,7 @@ const EquipmentDetailPage = lazy(() => import('@/features/marketplace/EquipmentD
 const NotificationsPage = lazy(() => import('@/features/notifications/NotificationsPage').then((m) => ({ default: m.NotificationsPage })));
 const SettingsPage = lazy(() => import('@/features/shared/SettingsPage').then((m) => ({ default: m.SettingsPage })));
 const InfoPage = lazy(() => import('@/features/shared/InfoPage').then((m) => ({ default: m.InfoPage })));
+const ContactPage = lazy(() => import('@/features/contact/ContactPage').then((m) => ({ default: m.ContactPage })));
 const AboutPage = lazy(() => import('@/features/about/AboutPage').then((m) => ({ default: m.AboutPage })));
 const CategoryManagementPage = lazy(() => import('@/features/shared/ManagementPages').then((m) => ({ default: m.CategoryManagementPage })));
 const CouponManagementPage = lazy(() => import('@/features/shared/ManagementPages').then((m) => ({ default: m.CouponManagementPage })));
@@ -171,10 +172,10 @@ export default function App() {
           <Route path="/marketplace" element={<RouteContent><MarketplacePage /></RouteContent>} />
           <Route path="/equipment/:id" element={<RouteContent><EquipmentDetailPage /></RouteContent>} />
           <Route path="/about" element={<RouteContent><AboutPage /></RouteContent>} />
-          <Route path="/contact" element={<RouteContent><InfoPage page="contact" /></RouteContent>} />
+          <Route path="/contact" element={<RouteContent><ContactPage /></RouteContent>} />
           <Route path="/privacy" element={<RouteContent><InfoPage page="privacy" /></RouteContent>} />
           <Route path="/terms" element={<RouteContent><InfoPage page="terms" /></RouteContent>} />
-          <Route path="/help" element={<RouteContent><InfoPage page="contact" /></RouteContent>} />
+          <Route path="/help" element={<RouteContent><ContactPage /></RouteContent>} />
         </Route>
 
         <Route path="/login" element={<RouteContent><LoginPage /></RouteContent>} />
