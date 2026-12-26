@@ -1,0 +1,218 @@
+import { env } from '../config/env.js';
+import {
+  BOOKING_STATUS,
+  NOTIFICATION_TYPES,
+  PAYMENT_STATUS,
+  ROLES,
+  UNIT_AVAILABILITY,
+} from '../constants/index.js';
+import { Booking, EquipmentUnit, Payment } from '../models/index.js';
+import { createNotification, HINDI_TEMPLATES } from '../services/notification.service.js';
+import {
+  getRazorpayClient,
+  isRazorpayConfigured,
+  rupeesToPaise,
+  verifyRazorpaySignature,
+  verifyWebhookSignature,
+} from '../services/razorpay.service.js';
+import { ApiError, asyncHandler, sendSuccess } from '../utils/api.js';
+import { generateCode } from '../utils/crypto.js';
+
+async function markBookingPaid({ booking, paymentDoc, razorpayPaymentId = '', razorpaySignature = '' }) {
+  if (paymentDoc.status === PAYMENT_STATUS.PAID && booking.bookingStatus === BOOKING_STATUS.CONFIRMED) {
+    return { payment: paymentDoc, booking, alreadyProcessed: true };
+  }
+
+  paymentDoc.status = PAYMENT_STATUS.PAID;
+  paymentDoc.paidAt = new Date();
+  if (razorpayPaymentId) paymentDoc.razorpayPaymentId = razorpayPaymentId;
+  if (razorpaySignature) paymentDoc.razorpaySignature = razorpaySignature;
+  if (!paymentDoc.receiptNumber) paymentDoc.receiptNumber = generateCode('RCPT');
+  await paymentDoc.save();
+
+  booking.paymentStatus = PAYMENT_STATUS.PAID;
+  if (booking.bookingStatus === BOOKING_STATUS.PENDING_PAYMENT) {
+    booking.bookingStatus = BOOKING_STATUS.CONFIRMED;
+    booking.holdExpiresAt = null;
+    booking.statusHistory.push({
+      status: BOOKING_STATUS.CONFIRMED,
+      note: 'Payment verified and booking confirmed',
+    });
+  }
+  await booking.save();
+
+  await EquipmentUnit.updateOne(
+    { _id: booking.equipmentUnitId },
+    { $set: { availabilityStatus: UNIT_AVAILABILITY.RESERVED, activeBookingId: booking._id } }
+  );
+
+  await Promise.all([
+    createNotification({
+      userId: booking.farmerId,
+      title: `Payment Successful: ${booking.bookingNumber}`,
+      message: `₹${paymentDoc.amount} received. Your booking is now confirmed.`,
+      messageHi: HINDI_TEMPLATES.BOOKING_CONFIRMED,
+      type: NOTIFICATION_TYPES.PAYMENT_SUCCESS,
+      relatedBookingId: booking._id,
+      idempotencyKey: `pay-farmer-${paymentDoc._id}`,
+      alsoEmail: true,
+    }),
+    createNotification({
+      userId: booking.ownerId,
+      title: `New Confirmed Booking: ${booking.bookingNumber}`,
+      message: `A farmer has completed payment of ₹${paymentDoc.amount}. Please prepare the equipment.`,
+      type: NOTIFICATION_TYPES.PAYMENT_SUCCESS,
+      relatedBookingId: booking._id,
+      idempotencyKey: `pay-owner-${paymentDoc._id}`,
+      alsoEmail: true,
+    }),
+  ]);
+
+  return { payment: paymentDoc, booking, alreadyProcessed: false };
+}
+
+export const createRazorpayOrder = asyncHandler(async (req, res) => {
+  const { bookingId } = req.body;
+  const booking = await Booking.findOne({ _id: bookingId, farmerId: req.user._id });
+  if (!booking) throw new ApiError(404, 'Booking not found');
+  if (booking.paymentStatus === PAYMENT_STATUS.PAID) {
+    throw new ApiError(400, 'This booking has already been paid');
+  }
+  if (booking.bookingStatus === BOOKING_STATUS.EXPIRED || booking.bookingStatus === BOOKING_STATUS.CANCELLED) {
+    throw new ApiError(400, 'Cannot pay for an expired or cancelled booking');
+  }
+
+  const amountRupees = Number(booking.pricingSnapshot.totalAmount);
+  const amountPaise = rupeesToPaise(amountRupees);
+
+  if (!isRazorpayConfigured) {
+    throw new ApiError(
+      503,
+      'Razorpay test keys are not configured. Set RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET in backend .env.'
+    );
+  }
+
+  const client = getRazorpayClient();
+  const order = await client.orders.create({
+    amount: amountPaise,
+    currency: 'INR',
+    receipt: booking.bookingNumber,
+    notes: {
+      bookingId: String(booking._id),
+      bookingNumber: booking.bookingNumber,
+      farmerId: String(req.user._id),
+    },
+  });
+
+  const payment = await Payment.create({
+    bookingId: booking._id,
+    farmerId: req.user._id,
+    ownerId: booking.ownerId,
+    provider: 'RAZORPAY',
+    razorpayOrderId: order.id,
+    amount: amountRupees,
+    currency: 'INR',
+    status: PAYMENT_STATUS.PENDING,
+    idempotencyKey: `order-${order.id}`,
+  });
+
+  return sendSuccess(res, {
+    statusCode: 201,
+    message: 'Razorpay order created',
+    data: {
+      keyId: env.razorpay.keyId,
+      orderId: order.id,
+      amountPaise: order.amount,
+      amountRupees,
+      currency: order.currency,
+      bookingNumber: booking.bookingNumber,
+      paymentId: payment._id,
+    },
+  });
+});
+
+export const verifyRazorpayPayment = asyncHandler(async (req, res) => {
+  const { razorpay_order_id, razorpay_payment_id, razorpay_signature } = req.body;
+  if (!razorpay_order_id || !razorpay_payment_id || !razorpay_signature) {
+    throw new ApiError(400, 'Missing Razorpay verification parameters');
+  }
+
+  const payment = await Payment.findOne({ razorpayOrderId: razorpay_order_id, farmerId: req.user._id });
+  if (!payment) throw new ApiError(404, 'Payment record not found');
+
+  const isValid = verifyRazorpaySignature({
+    orderId: razorpay_order_id,
+    paymentId: razorpay_payment_id,
+    signature: razorpay_signature,
+  });
+
+  if (!isValid) {
+    payment.status = PAYMENT_STATUS.FAILED;
+    await payment.save();
+    throw new ApiError(400, 'Invalid Razorpay payment signature');
+  }
+
+  const booking = await Booking.findById(payment.bookingId);
+  if (!booking) throw new ApiError(404, 'Booking not found');
+
+  const result = await markBookingPaid({
+    booking,
+    paymentDoc: payment,
+    razorpayPaymentId: razorpay_payment_id,
+    razorpaySignature: razorpay_signature,
+  });
+
+  return sendSuccess(res, {
+    message: result.alreadyProcessed ? 'Payment already verified' : 'Payment verified and booking confirmed',
+    data: result,
+  });
+});
+
+export const handleRazorpayWebhook = asyncHandler(async (req, res) => {
+  const signature = req.headers['x-razorpay-signature'];
+  const rawBody = req.rawBody || JSON.stringify(req.body);
+  if (!signature || !verifyWebhookSignature(rawBody, signature)) {
+    throw new ApiError(400, 'Invalid webhook signature');
+  }
+
+  const event = req.body?.event;
+  if (event === 'payment.captured' || event === 'order.paid') {
+    const entity = req.body?.payload?.payment?.entity;
+    const orderId = entity?.order_id;
+    const paymentId = entity?.id;
+    if (orderId) {
+      const payment = await Payment.findOne({ razorpayOrderId: orderId });
+      if (payment && payment.status !== PAYMENT_STATUS.PAID) {
+        const booking = await Booking.findById(payment.bookingId);
+        if (booking) {
+          await markBookingPaid({ booking, paymentDoc: payment, razorpayPaymentId: paymentId });
+        }
+      }
+    }
+  }
+
+  return res.status(200).json({ status: 'ok' });
+});
+
+export const listMyPayments = asyncHandler(async (req, res) => {
+  const payments = await Payment.find({ farmerId: req.user._id })
+    .populate('bookingId', 'bookingNumber startDate endDate bookingStatus equipmentId')
+    .sort({ createdAt: -1 })
+    .lean();
+  return sendSuccess(res, { message: 'Payments fetched', data: payments });
+});
+
+export const getPaymentById = asyncHandler(async (req, res) => {
+  const payment = await Payment.findById(req.params.id)
+    .populate('bookingId', 'bookingNumber startDate endDate quantity rentalUnit pricingSnapshot')
+    .populate('farmerId', 'name email phone')
+    .populate('ownerId', 'name email phone')
+    .lean();
+  if (!payment) throw new ApiError(404, 'Payment not found');
+
+  const uid = String(req.user._id);
+  if (req.user.role !== ROLES.SUPER_ADMIN && String(payment.farmerId._id) !== uid && String(payment.ownerId._id) !== uid) {
+    throw new ApiError(403, 'Unauthorized');
+  }
+  return sendSuccess(res, { message: 'Payment receipt fetched', data: payment });
+});

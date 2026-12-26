@@ -1,0 +1,108 @@
+import request from 'supertest';
+import { createApp } from '../src/app.js';
+import { hasValidMagicBytes } from '../src/middleware/upload.js';
+import { sanitizeNoSQL } from '../src/middleware/validate.js';
+import {
+  calculateBookingPricing,
+  calculateDepositSettlement,
+  isBookingOverlap,
+} from '../src/services/booking.service.js';
+import { decryptText, encryptText, maskAccountNumber } from '../src/utils/crypto.js';
+
+describe('Dharti Agri Rental — Core Business Logic & Security', () => {
+  test('calculates booking pricing accurately with 0% default agri GST', () => {
+    const listing = {
+      pricing: { amount: 1000, unit: 'HOUR', deliveryCharge: 300, securityDeposit: 0 },
+      deliveryAvailable: true,
+    };
+    const pricing = calculateBookingPricing({ listing, quantity: 4, deliveryRequested: true });
+    expect(pricing.baseAmount).toBe(4000);
+    expect(pricing.deliveryCharge).toBe(300);
+    expect(pricing.taxAmount).toBe(0);
+    expect(pricing.totalAmount).toBe(4300);
+  });
+
+  test('applies group booking discount for 3+ farmers', () => {
+    const listing = {
+      pricing: { amount: 2000, unit: 'ACRE', deliveryCharge: 0, securityDeposit: 0 },
+      deliveryAvailable: false,
+    };
+    const pricing = calculateBookingPricing({ listing, quantity: 10, groupDiscountPercent: 5 });
+    expect(pricing.baseAmount).toBe(19000);
+    expect(pricing.totalAmount).toBe(19000);
+  });
+
+  test('detects overlapping bookings accurately', () => {
+    expect(
+      isBookingOverlap('2026-12-27T08:00:00Z', '2026-12-27T12:00:00Z', '2026-12-27T10:00:00Z', '2026-12-27T14:00:00Z')
+    ).toBe(true);
+    expect(
+      isBookingOverlap('2026-12-27T08:00:00Z', '2026-12-27T10:00:00Z', '2026-12-27T10:00:00Z', '2026-12-27T12:00:00Z')
+    ).toBe(false);
+  });
+
+  test('calculates return deposit settlement with late fee and verified damage', () => {
+    const result = calculateDepositSettlement({
+      depositAmount: 1000,
+      returnDueAt: '2026-12-27T10:00:00Z',
+      actualReturnAt: '2026-12-28T10:00:00Z',
+      rentalUnit: 'DAY',
+      lateFeePerUnit: 100,
+      damageDeduction: 200,
+    });
+    expect(result.lateDurationHours).toBe(24);
+    expect(result.lateFee).toBe(100);
+    expect(result.damageDeduction).toBe(200);
+    expect(result.refundableAmount).toBe(700);
+  });
+
+  test('encrypts and decrypts payout account numbers securely and masks output', () => {
+    const secret = '12345678901234';
+    const encrypted = encryptText(secret);
+    expect(encrypted).not.toBe(secret);
+    expect(decryptText(encrypted)).toBe(secret);
+    expect(maskAccountNumber(secret)).toBe('**********1234');
+  });
+
+  test('validates file magic bytes and rejects spoofed files', () => {
+    const jpegBuf = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01]);
+    const pngBuf = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d]);
+    const fakeBuf = Buffer.from('not-really-an-image-file');
+
+    expect(hasValidMagicBytes(jpegBuf, 'image/jpeg')).toBe(true);
+    expect(hasValidMagicBytes(pngBuf, 'image/png')).toBe(true);
+    expect(hasValidMagicBytes(fakeBuf, 'image/jpeg')).toBe(false);
+  });
+
+  test('strips NoSQL operator keys from request payloads', () => {
+    const cleaned = sanitizeNoSQL({ email: 'a@b.com', $gt: '', nested: { 'a.b': 1, ok: true } });
+    expect(cleaned).toEqual({ email: 'a@b.com', nested: { ok: true } });
+  });
+});
+
+describe('Dharti Agri Rental — API Smoke & Auth Guards', () => {
+  const app = createApp();
+
+  test('GET /api/v1/health returns healthy status', async () => {
+    const res = await request(app).get('/api/v1/health');
+    expect(res.status).toBe(200);
+    expect(res.body.success).toBe(true);
+  });
+
+  test('GET /api/v1/auth/me rejects unauthenticated access', async () => {
+    const res = await request(app).get('/api/v1/auth/me');
+    expect(res.status).toBe(401);
+    expect(res.body.success).toBe(false);
+  });
+
+  test('GET /api/v1/admin/dashboard rejects unauthenticated access', async () => {
+    const res = await request(app).get('/api/v1/admin/dashboard');
+    expect(res.status).toBe(401);
+  });
+
+  test('GET /api/v1/unknown-route returns 404 JSON', async () => {
+    const res = await request(app).get('/api/v1/does-not-exist');
+    expect(res.status).toBe(404);
+    expect(res.body.success).toBe(false);
+  });
+});

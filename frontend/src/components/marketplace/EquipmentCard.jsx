@@ -1,0 +1,85 @@
+import { Link } from 'react-router-dom';
+import { MapPin, ShieldCheck, Truck, UserCheck, ArrowRight } from 'lucide-react';
+import { formatCurrency, unitLabel } from '@/lib/utils';
+import { StatusBadge } from '@/components/shared/StatusBadge';
+
+export function EquipmentCard({ item }) {
+  const primaryImage =
+    item.images?.find((img) => img.isPrimary)?.secureUrl ||
+    item.images?.[0]?.secureUrl ||
+    'https://images.unsplash.com/photo-1592982537447-7440770cbfc9?auto=format&fit=crop&w=900&q=80';
+
+  const available = item.availability ? item.availability.isAvailable : true;
+
+  return (
+    <div className="card group overflow-hidden flex flex-col hover:shadow-card hover:-translate-y-0.5 transition-all duration-200">
+      <Link to={`/equipment/${item._id}`} className="relative aspect-[16/10] w-full overflow-hidden bg-[#F8FAF6]">
+        <img
+          src={primaryImage}
+          alt={item.name}
+          loading="lazy"
+          className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
+        />
+        <div className="absolute top-3 left-3 flex gap-1.5 flex-wrap">
+          {item.categoryId?.name && (
+            <span className="badge bg-white/95 text-[#17221A] shadow-sm backdrop-blur-sm">
+              {item.categoryId.name}
+            </span>
+          )}
+        </div>
+        <div className="absolute top-3 right-3">
+          <StatusBadge status={available ? 'AVAILABLE' : 'RESERVED'} className="bg-white/95 shadow-sm" />
+        </div>
+      </Link>
+
+      <div className="flex flex-1 flex-col p-4">
+        <div className="flex items-start justify-between gap-2">
+          <Link
+            to={`/equipment/${item._id}`}
+            className="text-base font-semibold text-[#17221A] group-hover:text-[#287A3D] transition-colors line-clamp-1"
+          >
+            {item.name}
+          </Link>
+        </div>
+
+        <div className="mt-1 flex items-center gap-1.5 text-xs text-[#647067]">
+          <ShieldCheck className="h-3.5 w-3.5 text-[#287A3D] shrink-0" />
+          <span className="truncate">{item.ownerBusiness?.businessName || 'Verified Rental Partner'}</span>
+        </div>
+
+        <div className="mt-1 flex items-center gap-1.5 text-xs text-[#647067]">
+          <MapPin className="h-3.5 w-3.5 text-[#A66B3F] shrink-0" />
+          <span className="truncate">
+            {[item.location?.village, item.location?.district, item.location?.state].filter(Boolean).join(', ')}
+          </span>
+        </div>
+
+        <div className="mt-3 flex flex-wrap gap-1.5">
+          {item.operatorIncluded && (
+            <span className="badge bg-[#EAF5E8] text-[#287A3D]">
+              <UserCheck className="h-3 w-3" /> Operator Included
+            </span>
+          )}
+          {item.deliveryAvailable && (
+            <span className="badge bg-[#F6EFE8] text-[#A66B3F]">
+              <Truck className="h-3 w-3" /> Delivery
+            </span>
+          )}
+        </div>
+
+        <div className="mt-auto pt-4 flex items-center justify-between border-t border-[#E3E9E1]/80 mt-4">
+          <div>
+            <span className="text-lg font-bold text-[#287A3D]">{formatCurrency(item.pricing?.amount)}</span>
+            <span className="text-xs font-medium text-[#647067]">{unitLabel(item.pricing?.unit)}</span>
+          </div>
+          <Link
+            to={`/equipment/${item._id}`}
+            className="inline-flex items-center gap-1 text-xs font-semibold text-[#287A3D] hover:text-[#1F6130]"
+          >
+            View Details <ArrowRight className="h-3.5 w-3.5" />
+          </Link>
+        </div>
+      </div>
+    </div>
+  );
+}

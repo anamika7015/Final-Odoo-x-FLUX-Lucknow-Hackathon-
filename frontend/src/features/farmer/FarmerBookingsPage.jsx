@@ -1,0 +1,96 @@
+import { Link } from 'react-router-dom';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { CalendarCheck, Navigation, XCircle } from 'lucide-react';
+import { toast } from 'sonner';
+import { api } from '@/services/api';
+import { EmptyState, LoadingSkeleton, PageHeader } from '@/components/shared/Feedback';
+import { StatusBadge } from '@/components/shared/StatusBadge';
+import { formatCurrency, formatDateTime } from '@/lib/utils';
+
+export function FarmerBookingsPage() {
+  const queryClient = useQueryClient();
+  const { data: bookings = [], isLoading } = useQuery({
+    queryKey: ['my-bookings'],
+    queryFn: async () => (await api.get('/bookings/my')).data.data,
+  });
+
+  const cancelMutation = useMutation({
+    mutationFn: (id) => api.patch(`/bookings/${id}/cancel`, { reason: 'Cancelled by farmer' }),
+    onSuccess: () => {
+      toast.success('Booking cancelled');
+      queryClient.invalidateQueries({ queryKey: ['my-bookings'] });
+      queryClient.invalidateQueries({ queryKey: ['farmer-dashboard'] });
+    },
+    onError: (err) => toast.error(err.response?.data?.message || 'Unable to cancel booking'),
+  });
+
+  return (
+    <div>
+      <PageHeader title="My Bookings" description="View your rental status timeline, payment status, and tracking links." />
+      {isLoading ? (
+        <LoadingSkeleton rows={4} />
+      ) : bookings.length === 0 ? (
+        <EmptyState
+          icon={CalendarCheck}
+          title="No bookings found"
+          description="Reserve your first tractor, harvester, or tool from the marketplace."
+          action={<Link to="/marketplace" className="btn-primary">Browse Marketplace</Link>}
+        />
+      ) : (
+        <div className="space-y-4">
+          {bookings.map((b) => (
+            <div key={b._id} className="card p-5 space-y-4">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="font-mono text-xs font-bold text-[#17221A]">{b.bookingNumber}</span>
+                    <StatusBadge status={b.bookingStatus} />
+                    <StatusBadge status={b.paymentStatus} />
+                  </div>
+                  <h3 className="mt-1.5 text-base font-bold text-[#17221A]">{b.equipmentId?.name}</h3>
+                  <p className="text-xs text-[#647067]">
+                    {formatDateTime(b.startDate)} → {formatDateTime(b.endDate)} • Qty: {b.quantity} {b.rentalUnit}
+                  </p>
+                </div>
+                <div className="text-right">
+                  <p className="text-lg font-bold text-[#287A3D]">{formatCurrency(b.pricingSnapshot?.totalAmount)}</p>
+                  {b.pricingSnapshot?.securityDeposit > 0 && (
+                    <p className="text-[11px] text-[#647067]">
+                      Deposit: {formatCurrency(b.pricingSnapshot.securityDeposit)}
+                    </p>
+                  )}
+                </div>
+              </div>
+
+              {b.statusHistory?.length > 0 && (
+                <div className="flex flex-wrap gap-2 pt-2 border-t border-[#E3E9E1]/80">
+                  {b.statusHistory.map((h, i) => (
+                    <span key={i} className="text-[11px] rounded-full bg-[#F8FAF6] border border-[#E3E9E1] px-2.5 py-0.5 text-[#647067]">
+                      <strong className="text-[#17221A]">{h.status.replace(/_/g, ' ')}</strong>
+                    </span>
+                  ))}
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center gap-2">
+                {['ON_THE_WAY', 'IN_PROGRESS', 'CONFIRMED', 'READY'].includes(b.bookingStatus) && (
+                  <Link to={`/farmer/tracking?bookingId=${b._id}`} className="btn-primary py-1.5 text-xs">
+                    <Navigation className="h-3.5 w-3.5" /> Live Tracking
+                  </Link>
+                )}
+                {['PENDING_PAYMENT', 'CONFIRMED', 'READY'].includes(b.bookingStatus) && (
+                  <button
+                    onClick={() => cancelMutation.mutate(b._id)}
+                    className="btn-secondary py-1.5 text-xs text-[#DC2626] hover:bg-red-50"
+                  >
+                    <XCircle className="h-3.5 w-3.5" /> Cancel
+                  </button>
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}

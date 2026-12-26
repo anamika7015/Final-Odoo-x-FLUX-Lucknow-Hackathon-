@@ -1,0 +1,725 @@
+import bcrypt from 'bcryptjs';
+import {
+  BOOKING_STATUS,
+  BOOKING_TRANSITIONS,
+  EQUIPMENT_STATUS,
+  NOTIFICATION_TYPES,
+  PAYMENT_STATUS,
+  ROLES,
+  UNIT_AVAILABILITY,
+  VERIFICATION_STATUS,
+} from '../constants/index.js';
+import {
+  Booking,
+  DepositTransaction,
+  EquipmentListing,
+  EquipmentUnit,
+  Expense,
+  FuelLog,
+  MaintenanceRecord,
+  OperatorAssignment,
+  OperatorProfile,
+  OwnerProfile,
+  Payment,
+  SparePart,
+  User,
+} from '../models/index.js';
+import { logAudit } from '../services/audit.service.js';
+import { calculateDepositSettlement } from '../services/booking.service.js';
+import {
+  CLOUDINARY_FOLDERS,
+  deleteFromCloudinary,
+  uploadBufferToCloudinary,
+} from '../services/cloudinary.service.js';
+import { createNotification } from '../services/notification.service.js';
+import { ApiError, asyncHandler, sendSuccess } from '../utils/api.js';
+import { encryptText, generateCode, maskAccountNumber } from '../utils/crypto.js';
+
+export const upsertOwnerProfile = asyncHandler(async (req, res) => {
+  const userId = req.user._id;
+  const {
+    name,
+    phone,
+    alternatePhone,
+    onboardingStep,
+    businessDetails,
+    address,
+    taxDetails,
+    payoutDetails,
+    serviceAreas,
+    termsAccepted,
+    submitForVerification,
+  } = req.body;
+
+  if (name || phone) {
+    await User.findByIdAndUpdate(userId, {
+      $set: {
+        ...(name ? { name } : {}),
+        ...(phone ? { phone } : {}),
+        roleSelected: true,
+      },
+    });
+  }
+
+  let existing = await OwnerProfile.findOne({ userId });
+  const update = {};
+  if (alternatePhone !== undefined) update.alternatePhone = alternatePhone;
+  if (onboardingStep) update.onboardingStep = onboardingStep;
+  if (serviceAreas) update.serviceAreas = serviceAreas;
+  if (termsAccepted !== undefined) update.termsAccepted = termsAccepted;
+
+  if (businessDetails) {
+    update.businessDetails = { ...(existing?.businessDetails?.toObject?.() || {}), ...businessDetails };
+  }
+  if (address) {
+    const { lat, lng, ...addrRest } = address;
+    update.address = {
+      ...(existing?.address?.toObject?.() || {}),
+      ...addrRest,
+      ...(lat !== undefined && lng !== undefined
+        ? { location: { type: 'Point', coordinates: [lng, lat] } }
+        : {}),
+    };
+  }
+  if (taxDetails) {
+    if (taxDetails.gstRegistered && !taxDetails.gstin && !existing?.taxDetails?.gstin) {
+      throw new ApiError(400, 'GSTIN is required when GST registered is Yes');
+    }
+    update.taxDetails = { ...(existing?.taxDetails?.toObject?.() || {}), ...taxDetails };
+  }
+  if (payoutDetails) {
+    if (
+      payoutDetails.accountNumber &&
+      payoutDetails.confirmAccountNumber &&
+      payoutDetails.accountNumber !== payoutDetails.confirmAccountNumber
+    ) {
+      throw new ApiError(400, 'Account numbers do not match');
+    }
+    const prevPayout = existing?.encryptedPayoutDetails?.toObject?.() || {};
+    update.encryptedPayoutDetails = {
+      accountHolderName: payoutDetails.accountHolderName ?? prevPayout.accountHolderName,
+      bankName: payoutDetails.bankName ?? prevPayout.bankName,
+      ifscCode: payoutDetails.ifscCode ?? prevPayout.ifscCode,
+      upiId: payoutDetails.upiId ?? prevPayout.upiId,
+      preferredMethod: payoutDetails.preferredMethod ?? prevPayout.preferredMethod ?? 'BANK',
+      accountNumberMasked: payoutDetails.accountNumber
+        ? maskAccountNumber(payoutDetails.accountNumber)
+        : prevPayout.accountNumberMasked,
+      ...(payoutDetails.accountNumber
+        ? { accountNumberEncrypted: encryptText(payoutDetails.accountNumber) }
+        : {}),
+    };
+  }
+
+  if (submitForVerification) {
+    update.verificationStatus = VERIFICATION_STATUS.PENDING;
+    update.submittedAt = new Date();
+    update.rejectionReason = '';
+    await User.findByIdAndUpdate(userId, { $set: { profileCompleted: true } });
+  }
+
+  const profile = await OwnerProfile.findOneAndUpdate(
+    { userId },
+    { $set: { ...update, userId } },
+    { upsert: true, new: true, runValidators: true }
+  ).lean();
+
+  if (submitForVerification) {
+    await createNotification({
+      userId,
+      title: 'Application Submitted for Verification',
+      message: 'Your rental business profile has been submitted. Our admin team will verify it shortly.',
+      type: NOTIFICATION_TYPES.OWNER_SUBMITTED,
+      alsoEmail: true,
+    });
+  }
+
+  return sendSuccess(res, {
+    message: submitForVerification ? 'Business profile submitted for verification' : 'Owner profile saved',
+    data: profile,
+  });
+});
+
+export const getOwnerProfile = asyncHandler(async (req, res) => {
+  const profile = await OwnerProfile.findOne({ userId: req.user._id }).lean();
+  return sendSuccess(res, { message: 'Owner profile fetched', data: profile });
+});
+
+export const getVerificationStatus = asyncHandler(async (req, res) => {
+  const profile = await OwnerProfile.findOne({ userId: req.user._id })
+    .select('verificationStatus rejectionReason submittedAt verifiedAt onboardingStep')
+    .lean();
+  return sendSuccess(res, {
+    message: 'Verification status fetched',
+    data: profile || { verificationStatus: VERIFICATION_STATUS.DRAFT, onboardingStep: 1 },
+  });
+});
+
+export const uploadOwnerDocuments = asyncHandler(async (req, res) => {
+  const files = req.files || {};
+  const profile = await OwnerProfile.findOne({ userId: req.user._id });
+  if (!profile) throw new ApiError(404, 'Complete basic profile before uploading documents');
+
+  const updates = {};
+  for (const fieldName of ['gstCertificate', 'businessRegistration', 'optionalDoc']) {
+    const file = files[fieldName]?.[0];
+    if (!file) continue;
+    const isPdf = file.mimetype === 'application/pdf';
+    const uploaded = await uploadBufferToCloudinary(file.buffer, {
+      folder: CLOUDINARY_FOLDERS.DOCUMENTS,
+      resourceType: isPdf ? 'raw' : 'image',
+      isPrivate: true,
+    });
+    updates[`documents.${fieldName}`] = {
+      ...uploaded,
+      docType: fieldName,
+      uploadedAt: new Date(),
+    };
+  }
+
+  if (Object.keys(updates).length === 0) {
+    throw new ApiError(400, 'No documents uploaded');
+  }
+
+  await OwnerProfile.updateOne({ userId: req.user._id }, { $set: updates });
+  return sendSuccess(res, { message: 'Verification documents uploaded privately' });
+});
+
+export const getOwnerDashboard = asyncHandler(async (req, res) => {
+  const ownerId = req.user._id;
+  const [listings, units, bookings, payments, operators, maintenanceAlerts, expenses, fuelLogs] =
+    await Promise.all([
+      EquipmentListing.find({ ownerId }).lean(),
+      EquipmentUnit.find({ ownerId }).lean(),
+      Booking.find({ ownerId })
+        .populate('equipmentId', 'name pricing')
+        .populate('farmerId', 'name phone')
+        .populate('operatorId', 'name phone')
+        .sort({ createdAt: -1 })
+        .lean(),
+      Payment.find({ ownerId, status: PAYMENT_STATUS.PAID }).sort({ paidAt: -1 }).lean(),
+      OperatorProfile.countDocuments({ ownerId }),
+      MaintenanceRecord.find({ ownerId, status: { $in: ['SCHEDULED', 'IN_PROGRESS'] } }).limit(5).lean(),
+      Expense.find({ ownerId }).lean(),
+      FuelLog.find({ ownerId }).lean(),
+    ]);
+
+  const totalEarnings = payments.reduce((sum, p) => sum + Number(p.amount || 0), 0);
+  const pendingPayouts = payments
+    .filter((p) => p.payoutStatus !== 'SETTLED')
+    .reduce((sum, p) => sum + Number(p.amount || 0), 0);
+  const totalExpenses =
+    expenses.reduce((s, e) => s + Number(e.amount || 0), 0) +
+    fuelLogs.reduce((s, f) => s + Number(f.totalAmount || 0), 0);
+
+  // Monthly revenue chart data (last 6 months)
+  const monthlyMap = new Map();
+  for (let i = 5; i >= 0; i--) {
+    const d = new Date();
+    d.setMonth(d.getMonth() - i);
+    const key = d.toLocaleString('en-IN', { month: 'short', year: '2-digit' });
+    monthlyMap.set(key, { month: key, revenue: 0, bookings: 0 });
+  }
+  for (const p of payments) {
+    const d = new Date(p.paidAt || p.createdAt);
+    const key = d.toLocaleString('en-IN', { month: 'short', year: '2-digit' });
+    if (monthlyMap.has(key)) {
+      monthlyMap.get(key).revenue += Number(p.amount || 0);
+    }
+  }
+  for (const b of bookings) {
+    const d = new Date(b.createdAt);
+    const key = d.toLocaleString('en-IN', { month: 'short', year: '2-digit' });
+    if (monthlyMap.has(key)) monthlyMap.get(key).bookings += 1;
+  }
+
+  return sendSuccess(res, {
+    message: 'Owner dashboard fetched',
+    data: {
+      stats: {
+        totalListings: listings.length,
+        availableUnits: units.filter((u) => u.availabilityStatus === UNIT_AVAILABILITY.AVAILABLE).length,
+        totalUnits: units.length,
+        activeRentals: bookings.filter((b) =>
+          [BOOKING_STATUS.ON_THE_WAY, BOOKING_STATUS.IN_PROGRESS, BOOKING_STATUS.RETURN_PENDING].includes(b.bookingStatus)
+        ).length,
+        upcomingBookings: bookings.filter((b) => [BOOKING_STATUS.CONFIRMED, BOOKING_STATUS.READY].includes(b.bookingStatus))
+          .length,
+        pendingReturns: bookings.filter((b) => b.bookingStatus === BOOKING_STATUS.RETURN_PENDING).length,
+        overdueEquipment: bookings.filter((b) => b.bookingStatus === BOOKING_STATUS.OVERDUE).length,
+        totalEarnings,
+        pendingPayouts,
+        totalExpenses,
+        netOperatingProfit: totalEarnings - totalExpenses,
+        activeOperators: operators,
+        utilizationPercent: units.length
+          ? Math.round(
+              (units.filter((u) => [UNIT_AVAILABILITY.IN_USE, UNIT_AVAILABILITY.RESERVED].includes(u.availabilityStatus))
+                .length /
+                units.length) *
+                100
+            )
+          : 0,
+      },
+      monthlyRevenue: Array.from(monthlyMap.values()),
+      recentBookings: bookings.slice(0, 8),
+      recentPayments: payments.slice(0, 6),
+      maintenanceAlerts,
+    },
+  });
+});
+
+export const createEquipment = asyncHandler(async (req, res) => {
+  const ownerId = req.user._id;
+  const ownerProfile = await OwnerProfile.findOne({ userId: ownerId }).lean();
+  if (!ownerProfile || ownerProfile.verificationStatus !== VERIFICATION_STATUS.APPROVED) {
+    throw new ApiError(403, 'Your rental owner account must be approved by Super Admin before listing equipment.');
+  }
+
+  const { lat, lng, ...locRest } = req.body.location;
+  const initialUnits = Number(req.body.initialUnits || 1);
+
+  const listing = await EquipmentListing.create({
+    ownerId,
+    categoryId: req.body.categoryId,
+    name: req.body.name,
+    brand: req.body.brand || '',
+    model: req.body.model || '',
+    manufacturingYear: req.body.manufacturingYear,
+    description: req.body.description,
+    specifications: req.body.specifications || {},
+    horsepowerOrCapacity: req.body.horsepowerOrCapacity || '',
+    pricing: req.body.pricing,
+    location: {
+      ...locRest,
+      geo: { type: 'Point', coordinates: [lng ?? 75.8577, lat ?? 22.7196] },
+    },
+    serviceAreas: req.body.serviceAreas || [],
+    operatorIncluded: Boolean(req.body.operatorIncluded),
+    dieselIncluded: Boolean(req.body.dieselIncluded),
+    deliveryAvailable: Boolean(req.body.deliveryAvailable),
+    rentalConditions: req.body.rentalConditions || '',
+    status: EQUIPMENT_STATUS.PENDING_APPROVAL,
+  });
+
+  // Create physical inventory units
+  const unitDocs = Array.from({ length: initialUnits }, (_, idx) => ({
+    listingId: listing._id,
+    ownerId,
+    assetCode: `${generateCode('UNIT')}-${idx + 1}`,
+    condition: 'EXCELLENT',
+    availabilityStatus: UNIT_AVAILABILITY.AVAILABLE,
+    currentLocation: listing.location.geo,
+  }));
+  await EquipmentUnit.insertMany(unitDocs);
+
+  await logAudit({
+    actorId: ownerId,
+    actorRole: ROLES.OWNER,
+    action: 'EQUIPMENT_CREATED',
+    resourceType: 'EquipmentListing',
+    resourceId: listing._id,
+    metadata: { name: listing.name, initialUnits },
+  });
+
+  return sendSuccess(res, {
+    statusCode: 201,
+    message: 'Equipment created and submitted for admin approval',
+    data: { listing, units: unitDocs },
+  });
+});
+
+export const uploadEquipmentImages = asyncHandler(async (req, res) => {
+  const listing = await EquipmentListing.findOne({ _id: req.params.id, ownerId: req.user._id });
+  if (!listing) throw new ApiError(404, 'Equipment listing not found');
+
+  const files = req.files || [];
+  if (!files.length) throw new ApiError(400, 'Please select at least one image');
+  if (listing.images.length + files.length > 4) {
+    throw new ApiError(400, `Maximum 4 images allowed. You currently have ${listing.images.length}.`);
+  }
+
+  const uploaded = [];
+  try {
+    for (let i = 0; i < files.length; i++) {
+      const result = await uploadBufferToCloudinary(files[i].buffer, {
+        folder: CLOUDINARY_FOLDERS.EQUIPMENT,
+      });
+      uploaded.push({
+        ...result,
+        isPrimary: listing.images.length === 0 && i === 0,
+        order: listing.images.length + i,
+      });
+    }
+    listing.images.push(...uploaded);
+    await listing.save();
+  } catch (err) {
+    await Promise.all(uploaded.map((img) => deleteFromCloudinary(img.publicId)));
+    throw err;
+  }
+
+  return sendSuccess(res, { message: 'Images uploaded successfully', data: listing.images });
+});
+
+export const deleteEquipmentImage = asyncHandler(async (req, res) => {
+  const listing = await EquipmentListing.findOne({ _id: req.params.id, ownerId: req.user._id });
+  if (!listing) throw new ApiError(404, 'Equipment listing not found');
+
+  const img = listing.images.id(req.params.imageId);
+  if (!img) throw new ApiError(404, 'Image not found');
+
+  await deleteFromCloudinary(img.publicId);
+  img.deleteOne();
+  if (listing.images.length > 0 && !listing.images.some((i) => i.isPrimary)) {
+    listing.images[0].isPrimary = true;
+  }
+  await listing.save();
+
+  return sendSuccess(res, { message: 'Image removed', data: listing.images });
+});
+
+export const listOwnerEquipment = asyncHandler(async (req, res) => {
+  const items = await EquipmentListing.find({ ownerId: req.user._id })
+    .populate('categoryId', 'name slug')
+    .sort({ createdAt: -1 })
+    .lean();
+
+  const units = await EquipmentUnit.find({ ownerId: req.user._id }).lean();
+  const unitMap = new Map();
+  for (const u of units) {
+    const key = String(u.listingId);
+    if (!unitMap.has(key)) unitMap.set(key, []);
+    unitMap.get(key).push(u);
+  }
+
+  return sendSuccess(res, {
+    message: 'Owner equipment fetched',
+    data: items.map((item) => ({ ...item, units: unitMap.get(String(item._id)) || [] })),
+  });
+});
+
+export const getOwnerEquipmentById = asyncHandler(async (req, res) => {
+  const listing = await EquipmentListing.findOne({ _id: req.params.id, ownerId: req.user._id })
+    .populate('categoryId', 'name slug')
+    .lean();
+  if (!listing) throw new ApiError(404, 'Equipment listing not found');
+  const units = await EquipmentUnit.find({ listingId: listing._id }).lean();
+  return sendSuccess(res, { message: 'Equipment fetched', data: { listing, units } });
+});
+
+export const updateEquipment = asyncHandler(async (req, res) => {
+  const listing = await EquipmentListing.findOneAndUpdate(
+    { _id: req.params.id, ownerId: req.user._id },
+    { $set: req.body },
+    { new: true, runValidators: true }
+  ).lean();
+  if (!listing) throw new ApiError(404, 'Equipment listing not found');
+  return sendSuccess(res, { message: 'Equipment updated', data: listing });
+});
+
+export const deleteEquipment = asyncHandler(async (req, res) => {
+  const listing = await EquipmentListing.findOne({ _id: req.params.id, ownerId: req.user._id });
+  if (!listing) throw new ApiError(404, 'Equipment listing not found');
+
+  const activeBooking = await Booking.exists({
+    equipmentId: listing._id,
+    bookingStatus: { $in: [BOOKING_STATUS.CONFIRMED, BOOKING_STATUS.READY, BOOKING_STATUS.ON_THE_WAY, BOOKING_STATUS.IN_PROGRESS] },
+  });
+  if (activeBooking) {
+    throw new ApiError(400, 'Cannot delete equipment with active bookings');
+  }
+
+  await Promise.all(listing.images.map((img) => deleteFromCloudinary(img.publicId)));
+  await EquipmentUnit.deleteMany({ listingId: listing._id });
+  await listing.deleteOne();
+  return sendSuccess(res, { message: 'Equipment deleted' });
+});
+
+export const listOwnerBookings = asyncHandler(async (req, res) => {
+  const { status } = req.query;
+  const filter = { ownerId: req.user._id };
+  if (status) filter.bookingStatus = status;
+
+  const bookings = await Booking.find(filter)
+    .populate('equipmentId', 'name images pricing')
+    .populate('equipmentUnitId', 'assetCode availabilityStatus')
+    .populate('farmerId', 'name phone email')
+    .populate('operatorId', 'name phone')
+    .populate('fieldId', 'fieldName village district areaAcres cropType')
+    .sort({ createdAt: -1 })
+    .lean();
+
+  return sendSuccess(res, { message: 'Owner bookings fetched', data: bookings });
+});
+
+export const updateOwnerBookingStatus = asyncHandler(async (req, res) => {
+  const { status, note = '', operatorId } = req.body;
+  const booking = await Booking.findOne({ _id: req.params.id, ownerId: req.user._id });
+  if (!booking) throw new ApiError(404, 'Booking not found');
+
+  if (operatorId) {
+    const op = await OperatorProfile.findOne({ userId: operatorId, ownerId: req.user._id }).lean();
+    if (!op) throw new ApiError(400, 'Operator does not belong to your business');
+    booking.operatorId = operatorId;
+    await OperatorAssignment.findOneAndUpdate(
+      { bookingId: booking._id },
+      {
+        $set: {
+          bookingId: booking._id,
+          operatorId,
+          ownerId: req.user._id,
+          equipmentUnitId: booking.equipmentUnitId,
+          status: 'ASSIGNED',
+        },
+      },
+      { upsert: true }
+    );
+    await createNotification({
+      userId: operatorId,
+      title: 'New Job Assigned',
+      message: `You have been assigned to booking ${booking.bookingNumber}.`,
+      type: NOTIFICATION_TYPES.OPERATOR_ASSIGNED,
+      relatedBookingId: booking._id,
+    });
+  }
+
+  if (status && status !== booking.bookingStatus) {
+    const allowed = BOOKING_TRANSITIONS[booking.bookingStatus] || [];
+    if (!allowed.includes(status)) {
+      throw new ApiError(400, `Cannot transition booking from ${booking.bookingStatus} to ${status}`);
+    }
+    booking.bookingStatus = status;
+    booking.statusHistory.push({ status, note, changedBy: req.user._id });
+
+    if (status === BOOKING_STATUS.COMPLETED || status === BOOKING_STATUS.CANCELLED) {
+      await EquipmentUnit.updateOne(
+        { _id: booking.equipmentUnitId },
+        { $set: { availabilityStatus: UNIT_AVAILABILITY.AVAILABLE, activeBookingId: null } }
+      );
+      booking.trackingActive = false;
+    } else if ([BOOKING_STATUS.ON_THE_WAY, BOOKING_STATUS.IN_PROGRESS].includes(status)) {
+      await EquipmentUnit.updateOne(
+        { _id: booking.equipmentUnitId },
+        { $set: { availabilityStatus: UNIT_AVAILABILITY.IN_USE, activeBookingId: booking._id } }
+      );
+    }
+  }
+
+  await booking.save();
+
+  await createNotification({
+    userId: booking.farmerId,
+    title: `Booking ${booking.bookingNumber} Updated`,
+    message: `Status changed to ${booking.bookingStatus}.${note ? ` ${note}` : ''}`,
+    type: NOTIFICATION_TYPES.SCHEDULE_CHANGE,
+    relatedBookingId: booking._id,
+  });
+
+  return sendSuccess(res, { message: 'Booking updated', data: booking });
+});
+
+export const settleDeposit = asyncHandler(async (req, res) => {
+  const { damageDeduction = 0, damageReason = '', returnNotes = '' } = req.body;
+  const booking = await Booking.findOne({ _id: req.params.id, ownerId: req.user._id }).populate(
+    'equipmentId',
+    'pricing'
+  );
+  if (!booking) throw new ApiError(404, 'Booking not found');
+
+  const actualReturnAt = booking.actualReturnAt || new Date();
+  const calc = calculateDepositSettlement({
+    depositAmount: booking.pricingSnapshot.securityDeposit || 0,
+    returnDueAt: booking.returnDueAt,
+    actualReturnAt,
+    rentalUnit: booking.rentalUnit,
+    lateFeePerUnit: booking.equipmentId?.pricing?.lateFeePerUnit || 0,
+    damageDeduction,
+  });
+
+  const tx = await DepositTransaction.findOneAndUpdate(
+    { bookingId: booking._id },
+    {
+      $set: {
+        bookingId: booking._id,
+        farmerId: booking.farmerId,
+        ownerId: booking.ownerId,
+        depositAmount: booking.pricingSnapshot.securityDeposit || 0,
+        lateFee: calc.lateFee,
+        lateDurationHours: calc.lateDurationHours,
+        damageDeduction: calc.damageDeduction,
+        damageReason,
+        refundableAmount: calc.refundableAmount,
+        returnNotes,
+        status: 'SETTLED',
+        settledBy: req.user._id,
+        settledAt: new Date(),
+      },
+    },
+    { upsert: true, new: true }
+  );
+
+  booking.actualReturnAt = actualReturnAt;
+  booking.bookingStatus = BOOKING_STATUS.COMPLETED;
+  booking.trackingActive = false;
+  booking.statusHistory.push({
+    status: BOOKING_STATUS.COMPLETED,
+    note: `Deposit settled. Refundable: ₹${calc.refundableAmount}`,
+    changedBy: req.user._id,
+  });
+  await booking.save();
+
+  await EquipmentUnit.updateOne(
+    { _id: booking.equipmentUnitId },
+    { $set: { availabilityStatus: UNIT_AVAILABILITY.AVAILABLE, activeBookingId: null } }
+  );
+
+  await createNotification({
+    userId: booking.farmerId,
+    title: 'Deposit Settlement Complete',
+    message: `Booking ${booking.bookingNumber} completed. Refundable deposit: ₹${calc.refundableAmount}.`,
+    type: NOTIFICATION_TYPES.DEPOSIT_REFUNDED,
+    relatedBookingId: booking._id,
+    alsoEmail: true,
+  });
+
+  return sendSuccess(res, { message: 'Deposit settled and booking completed', data: tx });
+});
+
+export const getOwnerEarnings = asyncHandler(async (req, res) => {
+  const payments = await Payment.find({ ownerId: req.user._id })
+    .populate('bookingId', 'bookingNumber startDate endDate')
+    .populate('farmerId', 'name')
+    .sort({ createdAt: -1 })
+    .lean();
+
+  const totalPaid = payments
+    .filter((p) => p.status === PAYMENT_STATUS.PAID)
+    .reduce((s, p) => s + Number(p.amount || 0), 0);
+  const pendingPayout = payments
+    .filter((p) => p.status === PAYMENT_STATUS.PAID && p.payoutStatus !== 'SETTLED')
+    .reduce((s, p) => s + Number(p.amount || 0), 0);
+
+  return sendSuccess(res, {
+    message: 'Owner earnings fetched',
+    data: { totalPaid, pendingPayout, payments },
+  });
+});
+
+export const listOperators = asyncHandler(async (req, res) => {
+  const operators = await OperatorProfile.find({ ownerId: req.user._id })
+    .populate('userId', 'name email phone avatar accountStatus')
+    .sort({ createdAt: -1 })
+    .lean();
+  return sendSuccess(res, { message: 'Operators fetched', data: operators });
+});
+
+export const createOperator = asyncHandler(async (req, res) => {
+  const { name, email, mobileNumber, password, licenseNumber, experienceYears, village } = req.body;
+  const existing = await User.findOne({ email: email.toLowerCase() });
+  if (existing) throw new ApiError(409, 'A user with this email already exists');
+
+  const tempPassword = password || `Dharti@${Math.floor(1000 + Math.random() * 9000)}`;
+  const passwordHash = await bcrypt.hash(tempPassword, 10);
+
+  const user = await User.create({
+    name,
+    email: email.toLowerCase(),
+    phone: mobileNumber,
+    passwordHash,
+    role: ROLES.OPERATOR,
+    roleSelected: true,
+    profileCompleted: true,
+  });
+
+  const profile = await OperatorProfile.create({
+    userId: user._id,
+    ownerId: req.user._id,
+    mobileNumber,
+    profileDetails: {
+      licenseNumber: licenseNumber || '',
+      experienceYears: experienceYears || 0,
+      village: village || '',
+    },
+  });
+
+  return sendSuccess(res, {
+    statusCode: 201,
+    message: 'Operator account created',
+    data: { user: { _id: user._id, name: user.name, email: user.email, phone: user.phone }, profile },
+  });
+});
+
+// Maintenance, Breakdown, Fuel, Expenses, Spare Parts
+export const listMaintenance = asyncHandler(async (req, res) => {
+  const records = await MaintenanceRecord.find({ ownerId: req.user._id })
+    .populate('equipmentUnitId', 'assetCode availabilityStatus listingId')
+    .sort({ serviceDate: -1 })
+    .lean();
+  return sendSuccess(res, { message: 'Maintenance records fetched', data: records });
+});
+
+export const createMaintenance = asyncHandler(async (req, res) => {
+  const unit = await EquipmentUnit.findOne({ _id: req.body.equipmentUnitId, ownerId: req.user._id });
+  if (!unit) throw new ApiError(404, 'Equipment unit not found');
+
+  const record = await MaintenanceRecord.create({ ...req.body, ownerId: req.user._id });
+
+  if (req.body.maintenanceType === 'BREAKDOWN') {
+    unit.availabilityStatus = UNIT_AVAILABILITY.BREAKDOWN;
+    await unit.save();
+
+    const affected = await Booking.find({
+      equipmentUnitId: unit._id,
+      bookingStatus: { $in: [BOOKING_STATUS.CONFIRMED, BOOKING_STATUS.READY, BOOKING_STATUS.IN_PROGRESS] },
+    }).select('_id farmerId bookingNumber');
+
+    record.affectedBookingIds = affected.map((b) => b._id);
+    await record.save();
+
+    for (const b of affected) {
+      await createNotification({
+        userId: b.farmerId,
+        title: 'Equipment Breakdown Alert',
+        message: `Machine for booking ${b.bookingNumber} reported a breakdown. The rental owner will reschedule or assign a replacement shortly.`,
+        type: NOTIFICATION_TYPES.BREAKDOWN_ALERT,
+        relatedBookingId: b._id,
+        alsoEmail: true,
+      });
+    }
+  } else if (req.body.status === 'COMPLETED') {
+    unit.availabilityStatus = UNIT_AVAILABILITY.AVAILABLE;
+    unit.lastServiceDate = req.body.serviceDate || new Date();
+    if (req.body.nextServiceDueDate) unit.nextServiceDate = req.body.nextServiceDueDate;
+    await unit.save();
+  }
+
+  return sendSuccess(res, { statusCode: 201, message: 'Maintenance record saved', data: record });
+});
+
+export const listExpensesAndFuel = asyncHandler(async (req, res) => {
+  const [expenses, fuelLogs, spareParts] = await Promise.all([
+    Expense.find({ ownerId: req.user._id }).populate('equipmentUnitId', 'assetCode').sort({ date: -1 }).lean(),
+    FuelLog.find({ ownerId: req.user._id })
+      .populate('equipmentUnitId', 'assetCode')
+      .populate('operatorId', 'name')
+      .sort({ date: -1 })
+      .lean(),
+    SparePart.find({ ownerId: req.user._id }).sort({ name: 1 }).lean(),
+  ]);
+  return sendSuccess(res, { message: 'Expenses and fuel fetched', data: { expenses, fuelLogs, spareParts } });
+});
+
+export const createExpense = asyncHandler(async (req, res) => {
+  const expense = await Expense.create({ ...req.body, ownerId: req.user._id });
+  return sendSuccess(res, { statusCode: 201, message: 'Expense recorded', data: expense });
+});
+
+export const createFuelLog = asyncHandler(async (req, res) => {
+  const totalAmount = Number((req.body.litres * req.body.pricePerLitre).toFixed(2));
+  const log = await FuelLog.create({
+    ...req.body,
+    ownerId: req.user._id,
+    totalAmount,
+  });
+  return sendSuccess(res, { statusCode: 201, message: 'Fuel log recorded', data: log });
+});

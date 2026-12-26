@@ -1,0 +1,69 @@
+import { clsx } from 'clsx';
+import { twMerge } from 'tailwind-merge';
+
+export function cn(...inputs) {
+  return twMerge(clsx(inputs));
+}
+
+export const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000/api/v1';
+export const SOCKET_URL = import.meta.env.VITE_SOCKET_URL || 'http://localhost:5000';
+export const LOGO_URL = import.meta.env.VITE_LOGO_URL || '/assets/dharti-logo.png';
+export const GOOGLE_CLIENT_ID = import.meta.env.VITE_GOOGLE_CLIENT_ID || '';
+
+export function formatCurrency(amount) {
+  return new Intl.NumberFormat('en-IN', {
+    style: 'currency',
+    currency: 'INR',
+    maximumFractionDigits: 0,
+  }).format(Number(amount || 0));
+}
+
+export function formatDate(date) {
+  if (!date) return '—';
+  return new Date(date).toLocaleDateString('en-IN', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+  });
+}
+
+export function formatDateTime(date) {
+  if (!date) return '—';
+  return new Date(date).toLocaleString('en-IN', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
+export function unitLabel(unit) {
+  const map = { HOUR: '/hr', ACRE: '/acre', DAY: '/day' };
+  return map[unit] || '';
+}
+
+export function getDashboardPath(role) {
+  switch (role) {
+    case 'SUPER_ADMIN':
+      return '/admin/dashboard';
+    case 'OWNER':
+      return '/owner/dashboard';
+    case 'OPERATOR':
+      return '/operator/dashboard';
+    case 'FARMER':
+    default:
+      return '/farmer/dashboard';
+  }
+}
+
+export function loadRazorpayScript() {
+  return new Promise((resolve) => {
+    if (window.Razorpay) return resolve(true);
+    const script = document.createElement('script');
+    script.src = 'https://checkout.razorpay.com/v1/checkout.js';
+    script.onload = () => resolve(true);
+    script.onerror = () => resolve(false);
+    document.body.appendChild(script);
+  });
+}
