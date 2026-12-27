@@ -19,6 +19,10 @@ export function OwnerBookingsPage() {
     queryKey: ['owner-operators'],
     queryFn: async () => (await api.get('/owners/operators')).data.data,
   });
+  const { data: listings = [] } = useQuery({
+    queryKey: ['owner-equipment'],
+    queryFn: async () => (await api.get('/owners/equipment')).data.data,
+  });
 
   const updateMutation = useMutation({
     mutationFn: ({ id, payload }) => api.patch(`/owners/bookings/${id}/status`, payload),
@@ -78,7 +82,7 @@ export function OwnerBookingsPage() {
                   </div>
                   <h3 className="mt-1 font-bold text-[#17221A]">{b.equipmentId?.name}</h3>
                   <p className="text-xs text-[#647067]">
-                    Farmer: {b.farmerId?.name} ({b.farmerId?.phone || 'N/A'}) • Unit: {b.equipmentUnitId?.assetCode}
+                    Farmer: {b.farmerId?.name} ({b.farmerId?.phone || 'N/A'}) • Unit: {b.equipmentUnitId?.assetCode} {['BREAKDOWN', 'MAINTENANCE'].includes(b.equipmentUnitId?.availabilityStatus) ? `(${b.equipmentUnitId.availabilityStatus})` : ''}
                   </p>
                   <p className="text-xs text-[#647067]">
                     {formatDateTime(b.startDate)} → {formatDateTime(b.endDate)}
@@ -109,6 +113,15 @@ export function OwnerBookingsPage() {
                     </option>
                   ))}
                 </select>
+
+                {['BREAKDOWN', 'MAINTENANCE'].includes(b.equipmentUnitId?.availabilityStatus) && (() => {
+                  const replacementOptions = (listings.find((listing) => String(listing._id) === String(b.equipmentUnitId?.listingId))?.units || [])
+                    .filter((unit) => String(unit._id) !== String(b.equipmentUnitId?._id) && unit.availabilityStatus === 'AVAILABLE');
+                  return <select defaultValue="" className="input-field max-w-[250px] py-1.5 text-xs" aria-label="Assign replacement equipment" onChange={(event) => event.target.value && updateMutation.mutate({ id: b._id, payload: { status: b.bookingStatus, replacementUnitId: event.target.value } })}>
+                    <option value="">Assign replacement unit…</option>
+                    {replacementOptions.map((unit) => <option key={unit._id} value={unit._id}>{unit.assetCode} · {unit.availabilityStatus}</option>)}
+                  </select>;
+                })()}
 
                 {b.bookingStatus === 'CONFIRMED' && (
                   <button onClick={() => updateMutation.mutate({ id: b._id, payload: { status: 'READY' } })} className="btn-secondary py-1.5 text-xs">Mark Ready</button>

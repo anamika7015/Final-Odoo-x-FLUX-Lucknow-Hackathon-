@@ -28,6 +28,7 @@ import {
   settleDeposit,
   updateEquipment,
   updateOwnerBookingStatus,
+  updateMaintenance,
   uploadOwnerAvatar,
   uploadEquipmentImages,
   upsertOwnerProfile,
@@ -51,6 +52,7 @@ import {
   expenseSchema,
   fuelLogSchema,
   maintenanceSchema,
+  maintenanceUpdateSchema,
   manualCollectionSchema,
   sparePartSchema,
   sparePartUpdateSchema,
@@ -93,6 +95,7 @@ router.post('/operators', validate(operatorCreateSchema), createOperator);
 
 router.get('/maintenance', listMaintenance);
 router.post('/maintenance', validate(maintenanceSchema), createMaintenance);
+router.patch('/maintenance/:id', validate(maintenanceUpdateSchema), updateMaintenance);
 router.get('/expenses', listExpensesAndFuel);
 router.post('/expenses', validate(expenseSchema), createExpense);
 router.post('/fuel', validate(fuelLogSchema), createFuelLog);

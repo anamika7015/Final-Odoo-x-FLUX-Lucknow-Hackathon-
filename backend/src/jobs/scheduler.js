@@ -1,6 +1,6 @@
 import cron from 'node-cron';
 import { env } from '../config/env.js';
-import { BOOKING_STATUS, NOTIFICATION_TYPES, UNIT_AVAILABILITY } from '../constants/index.js';
+import { ACTIVE_HOLD_STATUSES, BOOKING_STATUS, NOTIFICATION_TYPES, UNIT_AVAILABILITY } from '../constants/index.js';
 import { Booking, Coupon, EquipmentUnit, MaintenanceRecord } from '../models/index.js';
 import { releaseCouponReservation } from '../services/coupon.service.js';
 import { broadcastAvailabilityUpdate } from '../services/realtime.service.js';
@@ -41,19 +41,26 @@ export async function completeExpiredMaintenance() {
   const records = await MaintenanceRecord.find({
     status: { $in: ['SCHEDULED', 'IN_PROGRESS'] },
     maintenanceEndAt: { $lte: now },
-  }).select('_id equipmentUnitId ownerId').lean();
+  }).select('_id equipmentUnitId ownerId engineHours serviceDate status').lean();
   for (const record of records) {
     const updated = await MaintenanceRecord.updateOne(
       { _id: record._id, status: { $in: ['SCHEDULED', 'IN_PROGRESS'] } },
       { $set: { status: 'COMPLETED' } }
     );
     if (!updated.modifiedCount) continue;
+    const completedRecord = await MaintenanceRecord.findById(record._id).select('engineHours serviceDate').lean();
+    const servicedUnit = await EquipmentUnit.findById(record.equipmentUnitId).select('currentEngineHours').lean();
+    await EquipmentUnit.updateOne({ _id: record.equipmentUnitId }, { $set: {
+      lastServiceDate: completedRecord?.serviceDate || now,
+      lastServiceEngineHours: Number(completedRecord?.engineHours || servicedUnit?.currentEngineHours || 0),
+    } });
     const otherMaintenance = await MaintenanceRecord.exists({
       equipmentUnitId: record.equipmentUnitId,
       status: { $in: ['SCHEDULED', 'IN_PROGRESS'] },
-      maintenanceEndAt: { $gt: now },
+      $or: [{ maintenanceEndAt: { $gt: now } }, { maintenanceEndAt: null }],
     });
-    if (!otherMaintenance) {
+    const activeBooking = await Booking.exists({ equipmentUnitId: record.equipmentUnitId, bookingStatus: { $in: ACTIVE_HOLD_STATUSES } });
+    if (!otherMaintenance && !activeBooking) {
       const unit = await EquipmentUnit.findOneAndUpdate(
         {
           _id: record.equipmentUnitId,
@@ -66,6 +73,36 @@ export async function completeExpiredMaintenance() {
     }
   }
   return records.length;
+}
+
+export async function processEngineHourServiceAlerts() {
+  const units = await EquipmentUnit.find({
+    availabilityStatus: { $ne: UNIT_AVAILABILITY.RETIRED },
+    currentEngineHours: { $gte: 0 },
+  }).populate('listingId', 'name').select('_id ownerId assetCode currentEngineHours serviceIntervalHours lastServiceEngineHours serviceDueAlertAtHours listingId').lean();
+  let alerted = 0;
+  for (const unit of units) {
+    const interval = Math.max(50, Number(unit.serviceIntervalHours || 250));
+    const dueAt = Number(unit.lastServiceEngineHours || 0) + interval;
+    const warningAt = Math.max(0, dueAt - 10);
+    if (Number(unit.currentEngineHours || 0) < warningAt || Number(unit.serviceDueAlertAtHours || 0) >= dueAt) continue;
+    const claimed = await EquipmentUnit.updateOne(
+      { _id: unit._id, serviceDueAlertAtHours: { $lt: dueAt } },
+      { $set: { serviceDueAlertAtHours: dueAt } }
+    );
+    if (!claimed.modifiedCount) continue;
+    await createNotification({
+      userId: unit.ownerId,
+      title: `Service due soon: ${unit.assetCode}`,
+      message: `${unit.listingId?.name || 'Equipment'} ${unit.assetCode} is at ${unit.currentEngineHours} engine hours. Service is due at ${dueAt} hours.`,
+      messageHi: `${unit.assetCode} ${unit.currentEngineHours} engine hours par hai. ${dueAt} hours par service due hogi.`,
+      type: NOTIFICATION_TYPES.MAINTENANCE_ALERT,
+      idempotencyKey: `service-hours-${unit._id}-${dueAt}`,
+      alsoEmail: true,
+    });
+    alerted += 1;
+  }
+  return alerted;
 }
 
 const indiaDateKey = (date) => new Intl.DateTimeFormat('en-CA', {
@@ -144,6 +181,7 @@ function runScheduledJobs() {
       await expireUnpaidBookingHolds();
       await expireCoupons();
       await completeExpiredMaintenance();
+      await processEngineHourServiceAlerts();
       await processReturnRemindersAndOverdue();
     } catch (err) {
       console.warn('[Cron] Scheduler run error:', err.message);
@@ -158,5 +196,5 @@ export function startScheduler() {
   if (!env.enableCron) return;
   void runScheduledJobs();
   cron.schedule('*/5 * * * *', runScheduledJobs, { timezone: 'Asia/Kolkata' });
-  console.log('[Cron] Booking hold expiry, maintenance, and daily return reminders started (every 5 min)');
+  console.log('[Cron] Booking holds, maintenance, service alerts, and return reminders started (every 5 min)');
 }

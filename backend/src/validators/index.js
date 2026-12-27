@@ -301,6 +301,7 @@ export const bookingStatusUpdateSchema = z.object({
   status: z.enum(Object.values(BOOKING_STATUS)),
   note: z.string().max(500).optional(),
   operatorId: z.string().optional().nullable(),
+  replacementUnitId: mongoIdSchema.optional(),
 });
 
 const operatorMobileNumberSchema = z.preprocess((value) => {
@@ -335,12 +336,27 @@ export const maintenanceSchema = z.object({
   engineHours: z.coerce.number().min(0).optional(),
   mechanicName: z.string().max(100).optional(),
   mechanicPhone: z.string().max(20).optional(),
+  mechanicEmail: z.string().trim().email().optional().or(z.literal('')),
+  serviceIntervalHours: z.coerce.number().int().min(50).max(10000).optional(),
   downtimeHours: z.coerce.number().min(0).optional(),
   status: z.enum(['SCHEDULED', 'IN_PROGRESS', 'COMPLETED', 'CANCELLED']).optional(),
 }).refine(
   (value) => !value.maintenanceStartAt || !value.maintenanceEndAt || new Date(value.maintenanceEndAt) > new Date(value.maintenanceStartAt),
   { message: 'Maintenance end must be after its start', path: ['maintenanceEndAt'] }
 );
+
+export const maintenanceUpdateSchema = z.object({
+  status: z.enum(['SCHEDULED', 'IN_PROGRESS', 'COMPLETED', 'CANCELLED']).optional(),
+  description: z.string().min(5).max(1000).optional(),
+  cost: z.coerce.number().min(0).optional(),
+  engineHours: z.coerce.number().min(0).optional(),
+  nextServiceDueDate: z.string().optional(),
+  serviceIntervalHours: z.coerce.number().int().min(50).max(10000).optional(),
+  downtimeHours: z.coerce.number().min(0).optional(),
+  mechanicName: z.string().max(100).optional(),
+  mechanicPhone: z.string().max(20).optional(),
+  mechanicEmail: z.string().trim().email().optional().or(z.literal('')),
+});
 
 export const fuelLogSchema = z.object({
   bookingId: z.string().optional().nullable(),

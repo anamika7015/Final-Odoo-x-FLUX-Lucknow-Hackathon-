@@ -18,6 +18,8 @@ const maintenanceRecordSchema = new mongoose.Schema(
     engineHours: { type: Number, min: 0, default: 0 },
     mechanicName: { type: String, trim: true, default: '' },
     mechanicPhone: { type: String, trim: true, default: '' },
+    mechanicEmail: { type: String, trim: true, lowercase: true, default: '' },
+    serviceIntervalHours: { type: Number, min: 50 },
     downtimeHours: { type: Number, min: 0, default: 0 },
     sparePartsUsed: [{ name: String, quantity: Number, unitCost: Number }],
     affectedBookingIds: [{ type: mongoose.Schema.Types.ObjectId, ref: 'Booking' }],

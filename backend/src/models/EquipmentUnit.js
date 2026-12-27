@@ -20,6 +20,8 @@ const equipmentUnitSchema = new mongoose.Schema(
     },
     currentEngineHours: { type: Number, min: 0, default: 0 },
     serviceIntervalHours: { type: Number, min: 50, default: 250 },
+    lastServiceEngineHours: { type: Number, min: 0, default: 0 },
+    serviceDueAlertAtHours: { type: Number, min: 0, default: 0 },
     activeBookingId: { type: mongoose.Schema.Types.ObjectId, ref: 'Booking', default: null },
     reservationLockToken: { type: String, default: null, select: false },
     reservationLockUntil: { type: Date, default: null, select: false },

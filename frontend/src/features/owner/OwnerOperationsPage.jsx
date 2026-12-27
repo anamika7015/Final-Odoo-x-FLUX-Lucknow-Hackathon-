@@ -9,18 +9,54 @@ import { formatCurrency, formatDate } from '@/lib/utils';
 import { toast } from 'sonner';
 
 export function OwnerMaintenancePage() {
+  const client = useQueryClient();
+  const [form, setForm] = useState({ equipmentUnitId: '', maintenanceType: 'SCHEDULED', description: '', cost: '0', serviceDate: new Date().toISOString().slice(0, 10), engineHours: '', downtimeHours: '24', serviceIntervalHours: '', mechanicName: '', mechanicEmail: '', mechanicPhone: '', status: 'SCHEDULED' });
   const { data: records = [], isLoading } = useQuery({
     queryKey: ['owner-maintenance'],
     queryFn: async () => (await api.get('/owners/maintenance')).data.data,
   });
+  const { data: listings = [] } = useQuery({ queryKey: ['owner-equipment'], queryFn: async () => (await api.get('/owners/equipment')).data.data });
+  const units = listings.flatMap((listing) => (listing.units || []).map((unit) => ({ ...unit, listingName: listing.name })));
+  const selectedUnit = units.find((unit) => unit._id === form.equipmentUnitId);
+  const save = useMutation({
+    mutationFn: (body) => api.post('/owners/maintenance', body),
+    onSuccess: () => { toast.success('Maintenance record saved'); setForm((current) => ({ ...current, description: '', cost: '0', engineHours: '', mechanicName: '', mechanicEmail: '', mechanicPhone: '' })); client.invalidateQueries({ queryKey: ['owner-maintenance'] }); client.invalidateQueries({ queryKey: ['owner-equipment'] }); },
+    onError: (error) => toast.error(error.response?.data?.message || 'Could not save maintenance record'),
+  });
+  const changeStatus = useMutation({
+    mutationFn: ({ id, status, engineHours }) => api.patch(`/owners/maintenance/${id}`, { status, ...(engineHours !== undefined ? { engineHours } : {}) }),
+    onSuccess: () => { toast.success('Maintenance status updated'); client.invalidateQueries({ queryKey: ['owner-maintenance'] }); client.invalidateQueries({ queryKey: ['owner-equipment'] }); },
+    onError: (error) => toast.error(error.response?.data?.message || 'Could not update maintenance'),
+  });
+  const serviceDue = units.map((unit) => ({ unit, dueAt: Number(unit.lastServiceEngineHours || 0) + Number(unit.serviceIntervalHours || 250) })).filter(({ unit, dueAt }) => Number(unit.currentEngineHours || 0) >= dueAt - 10);
 
   return (
-    <div>
-      <PageHeader title="Maintenance & Breakdowns" description="Scheduled servicing, engine-hour maintenance, and breakdown downtime history." />
+    <div className="space-y-5">
+      <PageHeader title="Maintenance & Breakdowns" description="Plan servicing, record repairs, and track engine-hour service intervals across your fleet." />
+      {serviceDue.length > 0 && <section className="card border border-amber-200 bg-amber-50/70 p-4"><h2 className="font-bold text-amber-950">Service due soon</h2><div className="mt-2 grid gap-2 sm:grid-cols-2">{serviceDue.map(({ unit, dueAt }) => <p key={unit._id} className="rounded-lg bg-white/80 p-3 text-sm text-amber-950"><strong>{unit.assetCode}</strong> · {unit.currentEngineHours || 0} hrs / due at {dueAt} hrs <span className="block text-xs text-amber-800">{unit.listingName}</span></p>)}</div></section>}
+      <section className="card p-5">
+        <h2 className="font-bold text-[#17221A]">Log service or breakdown</h2>
+        <p className="mb-4 text-xs text-[#647067]">An in-progress repair blocks the unit until you mark it complete or cancel it.</p>
+        <form className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4" onSubmit={(event) => { event.preventDefault(); save.mutate({ ...form, cost: Number(form.cost || 0), ...(form.engineHours !== '' ? { engineHours: Number(form.engineHours) } : {}), ...(form.downtimeHours !== '' ? { downtimeHours: Number(form.downtimeHours) } : {}), ...(form.serviceIntervalHours ? { serviceIntervalHours: Number(form.serviceIntervalHours) } : {}), serviceDate: new Date(`${form.serviceDate}T12:00:00`).toISOString() }); }}>
+          <select required className="input-field" value={form.equipmentUnitId} onChange={(event) => setForm({ ...form, equipmentUnitId: event.target.value })}><option value="">Choose fleet unit</option>{units.map((unit) => <option key={unit._id} value={unit._id}>{unit.assetCode} · {unit.listingName}</option>)}</select>
+          <select className="input-field" value={form.maintenanceType} onChange={(event) => setForm({ ...form, maintenanceType: event.target.value, status: event.target.value === 'BREAKDOWN' ? 'IN_PROGRESS' : form.status })}><option value="SCHEDULED">Scheduled service</option><option value="ENGINE_HOUR">Engine-hour service</option><option value="INSPECTION">Inspection</option><option value="REPAIR">Repair</option><option value="BREAKDOWN">Breakdown</option></select>
+          <select className="input-field" value={form.status} onChange={(event) => setForm({ ...form, status: event.target.value })}><option value="SCHEDULED">Scheduled</option><option value="IN_PROGRESS">In progress</option><option value="COMPLETED">Already completed</option></select>
+          <input required type="date" className="input-field" value={form.serviceDate} onChange={(event) => setForm({ ...form, serviceDate: event.target.value })} />
+          <input required minLength={5} maxLength={1000} className="input-field sm:col-span-2" placeholder="Problem, work done, or inspection notes" value={form.description} onChange={(event) => setForm({ ...form, description: event.target.value })} />
+          <input type="number" min="0" step="0.1" className="input-field" placeholder="Meter reading (engine hrs)" value={form.engineHours} onChange={(event) => setForm({ ...form, engineHours: event.target.value })} />
+          <input type="number" min="0" step="0.01" className="input-field" placeholder="Repair cost ₹" value={form.cost} onChange={(event) => setForm({ ...form, cost: event.target.value })} />
+          <input type="number" min="1" className="input-field" placeholder="Downtime hours" value={form.downtimeHours} onChange={(event) => setForm({ ...form, downtimeHours: event.target.value })} />
+          <input type="number" min="50" className="input-field" placeholder={`Service interval hrs${selectedUnit ? ` (now ${selectedUnit.serviceIntervalHours || 250})` : ''}`} value={form.serviceIntervalHours} onChange={(event) => setForm({ ...form, serviceIntervalHours: event.target.value })} />
+          <input className="input-field" placeholder="Mechanic name" value={form.mechanicName} onChange={(event) => setForm({ ...form, mechanicName: event.target.value })} />
+          <input type="email" className="input-field" placeholder="Mechanic email (breakdown alert)" value={form.mechanicEmail} onChange={(event) => setForm({ ...form, mechanicEmail: event.target.value })} />
+          <input type="tel" className="input-field" placeholder="Mechanic phone" value={form.mechanicPhone} onChange={(event) => setForm({ ...form, mechanicPhone: event.target.value })} />
+          <button disabled={save.isPending || !units.length} className="btn-primary">{save.isPending ? 'Saving…' : 'Save maintenance record'}</button>
+        </form>
+      </section>
       {isLoading ? (
         <LoadingSkeleton rows={3} />
       ) : records.length === 0 ? (
-        <EmptyState icon={Wrench} title="No maintenance records" description="Log scheduled servicing or breakdowns for your fleet." />
+        <EmptyState icon={Wrench} title="No maintenance records" description="Your service and breakdown history will appear here." />
       ) : (
         <div className="space-y-3">
           {records.map((r) => (
@@ -32,9 +68,9 @@ export function OwnerMaintenancePage() {
                   <span className="badge bg-[#F6EFE8] text-[#A66B3F]">{r.maintenanceType}</span>
                 </div>
                 <p className="mt-1 text-sm text-[#17221A]">{r.description}</p>
-                <p className="text-xs text-[#647067]">{formatDate(r.serviceDate)} • {r.engineHours} engine hrs</p>
+                <p className="text-xs text-[#647067]">{formatDate(r.serviceDate)} • {r.engineHours || 'Meter not recorded'} engine hrs {r.mechanicName ? `• ${r.mechanicName}` : ''}</p>
               </div>
-              <p className="font-bold text-[#17221A]">{formatCurrency(r.cost)}</p>
+              <div className="flex items-center gap-3"><p className="font-bold text-[#17221A]">{formatCurrency(r.cost)}</p>{['SCHEDULED', 'IN_PROGRESS'].includes(r.status) && <div className="flex gap-1"><button disabled={changeStatus.isPending} onClick={() => changeStatus.mutate({ id: r._id, status: 'IN_PROGRESS' })} className="btn-secondary py-1.5 text-xs">Start</button><button disabled={changeStatus.isPending} onClick={() => changeStatus.mutate({ id: r._id, status: 'COMPLETED', engineHours: r.equipmentUnitId?.currentEngineHours })} className="btn-primary py-1.5 text-xs">Complete</button><button disabled={changeStatus.isPending} onClick={() => changeStatus.mutate({ id: r._id, status: 'CANCELLED' })} className="btn-secondary py-1.5 text-xs">Cancel</button></div>}</div>
             </div>
           ))}
         </div>

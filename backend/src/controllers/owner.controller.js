@@ -37,6 +37,7 @@ import {
   uploadBufferToCloudinary,
 } from '../services/cloudinary.service.js';
 import { createNotification } from '../services/notification.service.js';
+import { sendEmail } from '../services/email.service.js';
 import {
   broadcastAvailabilityUpdate,
   broadcastOperatorStatusUpdate,
@@ -638,7 +639,7 @@ export const listOwnerBookings = asyncHandler(async (req, res) => {
 
   const bookings = await Booking.find(filter)
     .populate('equipmentId', 'name images pricing location')
-    .populate('equipmentUnitId', 'assetCode availabilityStatus')
+    .populate('equipmentUnitId', 'assetCode availabilityStatus listingId')
     .populate('farmerId', 'name phone email')
     .populate('operatorId', 'name phone')
     .populate('fieldId', 'fieldName village district state areaAcres cropType coordinates coordinatesCaptured')
@@ -649,9 +650,42 @@ export const listOwnerBookings = asyncHandler(async (req, res) => {
 });
 
 export const updateOwnerBookingStatus = asyncHandler(async (req, res) => {
-  const { status, note = '', operatorId } = req.body;
+  const { status, note = '', operatorId, replacementUnitId } = req.body;
   const booking = await Booking.findOne({ _id: req.params.id, ownerId: req.user._id });
   if (!booking) throw new ApiError(404, 'Booking not found');
+  let replacementAssetCode = '';
+  if (replacementUnitId) {
+    const replacement = await EquipmentUnit.findOne({ _id: replacementUnitId, ownerId: req.user._id, listingId: booking.equipmentId });
+    if (!replacement) throw new ApiError(404, 'Replacement unit must belong to this equipment listing');
+    if (replacement.availabilityStatus !== UNIT_AVAILABILITY.AVAILABLE) {
+      throw new ApiError(409, 'Replacement unit is not available');
+    }
+    const conflict = await Booking.exists({
+      _id: { $ne: booking._id }, equipmentUnitId: replacement._id,
+      bookingStatus: { $in: ACTIVE_HOLD_STATUSES }, startDate: { $lt: booking.endDate }, endDate: { $gt: booking.startDate },
+      $or: [{ bookingStatus: { $ne: BOOKING_STATUS.PENDING_PAYMENT } }, { holdExpiresAt: { $gt: new Date() } }],
+    });
+    if (conflict) throw new ApiError(409, 'Replacement unit already has a booking during these dates');
+    const maintenance = await MaintenanceRecord.find({ equipmentUnitId: replacement._id, status: { $in: ['SCHEDULED', 'IN_PROGRESS'] } }).lean();
+    if (maintenance.some((record) => {
+      const interval = getMaintenanceInterval(record);
+      return interval.start < new Date(booking.endDate) && (!interval.end || interval.end > new Date(booking.startDate));
+    })) throw new ApiError(409, 'Replacement unit has maintenance during these dates');
+    const oldUnitId = booking.equipmentUnitId;
+    replacementAssetCode = replacement.assetCode;
+    booking.equipmentUnitId = replacement._id;
+    await EquipmentUnit.updateOne({ _id: oldUnitId, activeBookingId: booking._id }, { $set: { activeBookingId: null } });
+    if ([BOOKING_STATUS.ON_THE_WAY, BOOKING_STATUS.IN_PROGRESS].includes(booking.bookingStatus)) {
+      replacement.availabilityStatus = UNIT_AVAILABILITY.IN_USE;
+      replacement.activeBookingId = booking._id;
+      await replacement.save();
+    } else if (booking.bookingStatus === BOOKING_STATUS.CONFIRMED) {
+      replacement.availabilityStatus = UNIT_AVAILABILITY.RESERVED;
+      replacement.activeBookingId = booking._id;
+      await replacement.save();
+    }
+    await OperatorAssignment.updateOne({ bookingId: booking._id }, { $set: { equipmentUnitId: replacement._id } });
+  }
   if (operatorId) {
     const lockToken = randomUUID();
     const now = new Date();
@@ -716,13 +750,14 @@ export const updateOwnerBookingStatus = asyncHandler(async (req, res) => {
     }
   }
 
+  const updateNote = note || (replacementUnitId ? `Replacement equipment assigned: ${replacementAssetCode}` : '');
   if (status && status !== booking.bookingStatus) {
     const allowed = BOOKING_TRANSITIONS[booking.bookingStatus] || [];
     if (!allowed.includes(status)) {
       throw new ApiError(400, `Cannot transition booking from ${booking.bookingStatus} to ${status}`);
     }
     booking.bookingStatus = status;
-    booking.statusHistory.push({ status, note, changedBy: req.user._id });
+    booking.statusHistory.push({ status, note: updateNote, changedBy: req.user._id });
     if (status === BOOKING_STATUS.RETURNED) booking.actualReturnAt = booking.actualReturnAt || new Date();
 
     if ([BOOKING_STATUS.RETURNED, BOOKING_STATUS.COMPLETED, BOOKING_STATUS.CANCELLED].includes(status)) {
@@ -766,7 +801,9 @@ export const updateOwnerBookingStatus = asyncHandler(async (req, res) => {
   await createNotification({
     userId: booking.farmerId,
     title: `Booking ${booking.bookingNumber} Updated`,
-    message: `Status changed to ${booking.bookingStatus}.${note ? ` ${note}` : ''}`,
+    message: replacementUnitId
+      ? `A replacement unit (${replacementAssetCode}) has been assigned. Booking status: ${booking.bookingStatus}.`
+      : `Status changed to ${booking.bookingStatus}.${updateNote ? ` ${updateNote}` : ''}`,
     type: NOTIFICATION_TYPES.SCHEDULE_CHANGE,
     relatedBookingId: booking._id,
     alsoEmail: true,
@@ -965,7 +1002,7 @@ export const createOperator = asyncHandler(async (req, res) => {
 // Maintenance, Breakdown, Fuel, Expenses, Spare Parts
 export const listMaintenance = asyncHandler(async (req, res) => {
   const records = await MaintenanceRecord.find({ ownerId: req.user._id })
-    .populate('equipmentUnitId', 'assetCode availabilityStatus listingId')
+    .populate('equipmentUnitId', 'assetCode availabilityStatus listingId currentEngineHours serviceIntervalHours')
     .sort({ serviceDate: -1 })
     .lean();
   return sendSuccess(res, { message: 'Maintenance records fetched', data: records });
@@ -978,7 +1015,9 @@ export const createMaintenance = asyncHandler(async (req, res) => {
   const maintenanceStartAt = new Date(req.body.maintenanceStartAt || req.body.serviceDate || Date.now());
   const maintenanceEndAt = req.body.maintenanceEndAt
     ? new Date(req.body.maintenanceEndAt)
-    : new Date(maintenanceStartAt.getTime() + Math.max(1, Number(req.body.downtimeHours || 24)) * 60 * 60 * 1000);
+    : req.body.status === 'IN_PROGRESS'
+      ? null
+      : new Date(maintenanceStartAt.getTime() + Math.max(1, Number(req.body.downtimeHours || 24)) * 60 * 60 * 1000);
   const record = await MaintenanceRecord.create({
     ...req.body,
     maintenanceStartAt,
@@ -991,6 +1030,12 @@ export const createMaintenance = asyncHandler(async (req, res) => {
     unit.availabilityStatus = record.status === 'COMPLETED'
       ? UNIT_AVAILABILITY.AVAILABLE
       : UNIT_AVAILABILITY.BREAKDOWN;
+    if (record.status === 'COMPLETED') {
+      unit.lastServiceDate = req.body.serviceDate || new Date();
+      unit.lastServiceEngineHours = Number(req.body.engineHours ?? unit.currentEngineHours);
+      if (req.body.serviceIntervalHours) unit.serviceIntervalHours = Number(req.body.serviceIntervalHours);
+      if (req.body.nextServiceDueDate) unit.nextServiceDate = req.body.nextServiceDueDate;
+    }
     await unit.save();
 
     const affected = await Booking.find({
@@ -1011,14 +1056,60 @@ export const createMaintenance = asyncHandler(async (req, res) => {
         alsoEmail: true,
       });
     }
+    if (req.body.mechanicEmail) {
+      const safeDescription = String(req.body.description || '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+      await sendEmail({
+        to: req.body.mechanicEmail,
+        subject: `Breakdown repair request: ${unit.assetCode}`,
+        text: `A breakdown has been reported for ${unit.assetCode}. Issue: ${req.body.description}. Please contact the rental owner to coordinate service.`,
+        html: `<p>A breakdown repair has been requested for equipment <strong>${unit.assetCode}</strong>.</p><p>Issue: ${safeDescription}</p><p>Please contact the rental owner to coordinate service.</p>`,
+      });
+    }
   } else if (req.body.status === 'COMPLETED') {
     unit.availabilityStatus = UNIT_AVAILABILITY.AVAILABLE;
     unit.lastServiceDate = req.body.serviceDate || new Date();
+    unit.lastServiceEngineHours = Number(req.body.engineHours ?? unit.currentEngineHours);
+    if (req.body.serviceIntervalHours) unit.serviceIntervalHours = Number(req.body.serviceIntervalHours);
     if (req.body.nextServiceDueDate) unit.nextServiceDate = req.body.nextServiceDueDate;
+    await unit.save();
+  } else if (req.body.status === 'IN_PROGRESS') {
+    unit.availabilityStatus = req.body.maintenanceType === 'BREAKDOWN' ? UNIT_AVAILABILITY.BREAKDOWN : UNIT_AVAILABILITY.MAINTENANCE;
     await unit.save();
   }
 
   return sendSuccess(res, { statusCode: 201, message: 'Maintenance record saved', data: record });
+});
+
+export const updateMaintenance = asyncHandler(async (req, res) => {
+  const record = await MaintenanceRecord.findOne({ _id: req.params.id, ownerId: req.user._id });
+  if (!record) throw new ApiError(404, 'Maintenance record not found');
+  const unit = await EquipmentUnit.findOne({ _id: record.equipmentUnitId, ownerId: req.user._id });
+  if (!unit) throw new ApiError(404, 'Equipment unit not found');
+  Object.assign(record, req.body);
+  if (req.body.status === 'IN_PROGRESS') {
+    record.maintenanceStartAt = record.maintenanceStartAt || new Date();
+    record.maintenanceEndAt = null;
+    unit.availabilityStatus = record.maintenanceType === 'BREAKDOWN' ? UNIT_AVAILABILITY.BREAKDOWN : UNIT_AVAILABILITY.MAINTENANCE;
+  }
+  if (req.body.status === 'COMPLETED' || req.body.status === 'CANCELLED') {
+    if (req.body.status === 'COMPLETED') {
+      record.serviceDate = new Date();
+      unit.lastServiceDate = record.serviceDate;
+      unit.lastServiceEngineHours = Number(req.body.engineHours ?? record.engineHours ?? unit.currentEngineHours);
+      if (req.body.engineHours !== undefined) record.engineHours = Number(req.body.engineHours);
+      if (req.body.serviceIntervalHours) unit.serviceIntervalHours = Number(req.body.serviceIntervalHours);
+      if (record.nextServiceDueDate) unit.nextServiceDate = record.nextServiceDueDate;
+    }
+    const other = await MaintenanceRecord.exists({ _id: { $ne: record._id }, equipmentUnitId: unit._id, status: { $in: ['SCHEDULED', 'IN_PROGRESS'] } });
+    const activeBooking = await Booking.exists({ equipmentUnitId: unit._id, bookingStatus: { $in: ACTIVE_HOLD_STATUSES } });
+    if (!other && !activeBooking && [UNIT_AVAILABILITY.MAINTENANCE, UNIT_AVAILABILITY.BREAKDOWN].includes(unit.availabilityStatus)) {
+      unit.availabilityStatus = UNIT_AVAILABILITY.AVAILABLE;
+      unit.activeBookingId = null;
+    }
+  }
+  await Promise.all([record.save(), unit.save()]);
+  broadcastAvailabilityUpdate({ equipmentId: unit.listingId, ownerId: req.user._id });
+  return sendSuccess(res, { message: 'Maintenance record updated', data: record });
 });
 
 export const listExpensesAndFuel = asyncHandler(async (req, res) => {
