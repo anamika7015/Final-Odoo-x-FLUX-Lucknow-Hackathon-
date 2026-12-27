@@ -12,7 +12,8 @@ const configuredSocketUrl = import.meta.env.VITE_SOCKET_URL?.trim();
 const socketUsesFrontendOrigin = (() => {
   if (!configuredSocketUrl || import.meta.env.DEV) return false;
   try {
-    return new URL(configuredSocketUrl, window.location.origin).origin === window.location.origin;
+    const parsedUrl = new URL(configuredSocketUrl, window.location.origin);
+    return parsedUrl.origin === window.location.origin || parsedUrl.hostname.endsWith('.vercel.app');
   } catch {
     return true;
   }

@@ -99,6 +99,14 @@ export const createRazorpayOrder = asyncHandler(async (req, res) => {
     );
   }
 
+  // Older versions stored an empty string for unpaid orders. Sparse unique
+  // indexes still index empty strings, so remove that legacy placeholder before
+  // creating or reusing the booking's payment row.
+  await Payment.updateMany(
+    { razorpayPaymentId: '' },
+    { $unset: { razorpayPaymentId: 1 } }
+  );
+
   const existingPayment = await Payment.findOne({ bookingId: booking._id, farmerId: req.user._id })
     .sort({ updatedAt: -1 });
   if (existingPayment?.status === PAYMENT_STATUS.PENDING && existingPayment.razorpayOrderId) {
@@ -144,8 +152,6 @@ export const createRazorpayOrder = asyncHandler(async (req, res) => {
     ownerId: booking.ownerId,
     provider: 'RAZORPAY',
     razorpayOrderId: order.id,
-    razorpayPaymentId: '',
-    razorpaySignature: '',
     amount: amountRupees,
     currency: 'INR',
     status: PAYMENT_STATUS.PENDING,
@@ -156,11 +162,11 @@ export const createRazorpayOrder = asyncHandler(async (req, res) => {
   if (existingPayment) {
     payment = await Payment.findOneAndUpdate(
       { _id: existingPayment._id, status: existingPayment.status },
-      { $set: paymentUpdate, $unset: { receiptNumber: 1 } },
+      { $set: paymentUpdate, $unset: { receiptNumber: 1, razorpayPaymentId: 1, razorpaySignature: 1, paidAt: 1 } },
       { new: true, runValidators: true }
     );
     if (!payment) {
-      payment = await Payment.findOne({ bookingId: booking._id, farmerId: req.user._id, status: PAYMENT_STATUS.PENDING })
+      payment = await Payment.findOne({ bookingId: booking._id, farmerId: req.user._id, status: PAYMENT_STATUS.PENDING, razorpayOrderId: { $exists: true, $ne: '' } })
         .sort({ updatedAt: -1 });
     }
     if (!payment) throw new ApiError(409, 'Payment order changed concurrently. Please retry.');
@@ -169,7 +175,7 @@ export const createRazorpayOrder = asyncHandler(async (req, res) => {
       payment = await Payment.create(paymentUpdate);
     } catch (error) {
       if (error?.code !== 11000) throw error;
-      payment = await Payment.findOne({ bookingId: booking._id, farmerId: req.user._id, status: PAYMENT_STATUS.PENDING })
+      payment = await Payment.findOne({ bookingId: booking._id, farmerId: req.user._id, status: PAYMENT_STATUS.PENDING, razorpayOrderId: { $exists: true, $ne: '' } })
         .sort({ updatedAt: -1 });
       if (!payment) throw error;
     }
@@ -180,10 +186,10 @@ export const createRazorpayOrder = asyncHandler(async (req, res) => {
     message: 'Razorpay order created',
     data: {
       keyId: env.razorpay.keyId,
-      orderId: order.id,
-      amountPaise: order.amount,
+      orderId: payment.razorpayOrderId,
+      amountPaise: rupeesToPaise(payment.amount),
       amountRupees,
-      currency: order.currency,
+      currency: payment.currency,
       bookingNumber: booking.bookingNumber,
       paymentId: payment._id,
     },
