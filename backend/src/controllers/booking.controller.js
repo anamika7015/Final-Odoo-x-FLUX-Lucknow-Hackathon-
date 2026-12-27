@@ -228,15 +228,6 @@ export const createBooking = asyncHandler(async (req, res) => {
       alsoEmail: true,
       idempotencyKey: `booking-created-farmer-${booking._id}`,
     }),
-    createNotification({
-      userId: listing.ownerId,
-      title: `New Booking Request: ${booking.bookingNumber}`,
-      message: `A farmer submitted a booking request for ${listing.name}. Complete the booking review from your owner dashboard.`,
-      type: NOTIFICATION_TYPES.BOOKING_CREATED,
-      relatedBookingId: booking._id,
-      alsoEmail: true,
-      idempotencyKey: `booking-created-owner-${booking._id}`,
-    }),
   ]);
   broadcastAvailabilityUpdate({ equipmentId: listing._id, ownerId: listing.ownerId, bookingStatus: booking.bookingStatus });
 

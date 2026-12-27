@@ -97,7 +97,7 @@ export function HeroBanner() {
   };
 
   return (
-    <section className="relative isolate overflow-hidden bg-[#F5F8F1]">
+    <section className="relative isolate overflow-hidden bg-[#ebefe4]">
 
       {/* Background */}
       <div
@@ -116,7 +116,7 @@ export function HeroBanner() {
         {/* Hero Content */}
         <div className="max-w-3xl">
 
-          <div className="inline-flex items-center gap-2 rounded-full border border-[#287A3D]/20 bg-white/90 px-4 py-2 shadow-sm backdrop-blur-sm">
+          <div className="inline-flex items-center gap-2 rounded-full border border-[#287A3D]/20 bg-white/60 px-4 py-2 shadow-sm backdrop-blur-sm">
             <Sparkles className="h-4 w-4 text-[#287A3D]" />
             <span className="text-xs font-bold tracking-wide text-[#287A3D] sm:text-sm">
               SMART AGRICULTURE RENTAL PLATFORM
@@ -252,7 +252,7 @@ export function HeroBanner() {
                       to={`/marketplace?category=${category.slug}`}
                       aria-label={`Explore ${category.name}`}
                       tabIndex={group === 1 ? -1 : undefined}
-                      className="group w-[138px] shrink-0 rounded-2xl border border-[#E4EAE0] bg-white p-2.5 shadow-[0_3px_14px_rgba(25,55,30,0.06)] transition duration-300 hover:-translate-y-1 hover:border-[#287A3D]/40 hover:shadow-[0_12px_24px_rgba(25,55,30,0.12)] sm:w-[160px]"
+                      className="group w-[138px] shrink-0 rounded-2xl border border-[#b2d69a] bg-white p-2.5 shadow-[0_3px_14px_rgba(25,55,30,0.06)] transition duration-300 hover:-translate-y-1 hover:border-[#287A3D]/40 hover:shadow-[0_12px_24px_rgba(25,55,30,0.12)] sm:w-[160px]"
                     >
                       <div className="relative flex h-24 items-center justify-center overflow-hidden rounded-xl bg-[#F4F7F1] sm:h-28">
                         <img

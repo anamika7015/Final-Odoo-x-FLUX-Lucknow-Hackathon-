@@ -24,6 +24,28 @@ async function markBookingPaid({ booking, paymentDoc, razorpayPaymentId = '', ra
     return { payment: paymentDoc, booking, alreadyProcessed: true };
   }
 
+  // Claim the transition atomically. An expired or cancelled reservation must
+  // never become confirmed from a delayed browser callback or webhook.
+  const confirmed = await Booking.findOneAndUpdate(
+    {
+      _id: booking._id,
+      bookingStatus: BOOKING_STATUS.PENDING_PAYMENT,
+      holdExpiresAt: { $gt: new Date() },
+    },
+    {
+      $set: { bookingStatus: BOOKING_STATUS.CONFIRMED, paymentStatus: PAYMENT_STATUS.PAID, holdExpiresAt: null },
+      $push: { statusHistory: { status: BOOKING_STATUS.CONFIRMED, note: 'Payment verified and booking confirmed' } },
+    },
+    { new: true }
+  );
+  if (!confirmed) {
+    const current = await Booking.findById(booking._id);
+    if (current?.bookingStatus === BOOKING_STATUS.CONFIRMED && current.paymentStatus === PAYMENT_STATUS.PAID) {
+      return { payment: paymentDoc, booking: current, alreadyProcessed: true };
+    }
+    throw new ApiError(409, 'This reservation expired or was cancelled before payment confirmation. Contact support if payment was captured.');
+  }
+
   paymentDoc.status = PAYMENT_STATUS.PAID;
   paymentDoc.paidAt = new Date();
   if (razorpayPaymentId) paymentDoc.razorpayPaymentId = razorpayPaymentId;
@@ -31,17 +53,11 @@ async function markBookingPaid({ booking, paymentDoc, razorpayPaymentId = '', ra
   if (!paymentDoc.receiptNumber) paymentDoc.receiptNumber = generateCode('RCPT');
   await paymentDoc.save();
 
-  booking.paymentStatus = PAYMENT_STATUS.PAID;
-  if (booking.bookingStatus === BOOKING_STATUS.PENDING_PAYMENT) {
-    booking.bookingStatus = BOOKING_STATUS.CONFIRMED;
-    booking.holdExpiresAt = null;
-    booking.statusHistory.push({
-      status: BOOKING_STATUS.CONFIRMED,
-      note: 'Payment verified and booking confirmed',
-    });
+  booking = confirmed;
+  if (booking.couponUsageStatus === 'RESERVED') {
+    booking.couponUsageStatus = 'REDEEMED';
+    await booking.save();
   }
-  if (booking.couponUsageStatus === 'RESERVED') booking.couponUsageStatus = 'REDEEMED';
-  await booking.save();
   broadcastAvailabilityUpdate({ equipmentId: booking.equipmentId, ownerId: booking.ownerId, bookingStatus: booking.bookingStatus });
 
   await EquipmentUnit.updateOne(
@@ -84,6 +100,9 @@ export const createRazorpayOrder = asyncHandler(async (req, res) => {
   }
   if (booking.bookingStatus === BOOKING_STATUS.EXPIRED || booking.bookingStatus === BOOKING_STATUS.CANCELLED) {
     throw new ApiError(400, 'Cannot pay for an expired or cancelled booking');
+  }
+  if (booking.bookingStatus === BOOKING_STATUS.PENDING_PAYMENT && booking.holdExpiresAt && booking.holdExpiresAt <= new Date()) {
+    throw new ApiError(409, 'This temporary reservation has expired. Create a new booking to continue.');
   }
 
   const amountRupees = Number(booking.pricingSnapshot.totalAmount);
@@ -217,6 +236,17 @@ export const verifyRazorpayPayment = asyncHandler(async (req, res) => {
     throw new ApiError(400, 'Invalid Razorpay payment signature');
   }
 
+  const client = getRazorpayClient();
+  const gatewayPayment = await client.payments.fetch(razorpay_payment_id);
+  if (
+    gatewayPayment.order_id !== payment.razorpayOrderId ||
+    Number(gatewayPayment.amount) !== rupeesToPaise(payment.amount) ||
+    gatewayPayment.currency !== payment.currency ||
+    gatewayPayment.status !== 'captured'
+  ) {
+    throw new ApiError(400, 'Razorpay payment is not captured for the expected order and amount');
+  }
+
   const booking = await Booking.findById(payment.bookingId);
   if (!booking) throw new ApiError(404, 'Booking not found');
 
@@ -250,7 +280,9 @@ export const handleRazorpayWebhook = asyncHandler(async (req, res) => {
       if (payment && payment.status !== PAYMENT_STATUS.PAID) {
         const booking = await Booking.findById(payment.bookingId);
         if (booking) {
+        if (entity?.status === 'captured' && Number(entity.amount) === rupeesToPaise(payment.amount) && entity.currency === payment.currency) {
           await markBookingPaid({ booking, paymentDoc: payment, razorpayPaymentId: paymentId });
+        }
         }
       }
     }

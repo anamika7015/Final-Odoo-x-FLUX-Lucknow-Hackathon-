@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { CalendarCheck, CreditCard, Navigation, XCircle } from 'lucide-react';
@@ -9,12 +9,25 @@ import { StatusBadge } from '@/components/shared/StatusBadge';
 import { formatCurrency, formatDateTime } from '@/lib/utils';
 import { startRazorpayCheckout } from '@/lib/razorpay';
 
+function HoldCountdown({ expiresAt }) {
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+  const remaining = Math.max(0, new Date(expiresAt).getTime() - now);
+  const minutes = Math.floor(remaining / 60000).toString().padStart(2, '0');
+  const seconds = Math.floor((remaining % 60000) / 1000).toString().padStart(2, '0');
+  return <p className="text-xs font-medium text-amber-700">Temporary reservation expires in {minutes}:{seconds}</p>;
+}
+
 export function FarmerBookingsPage() {
   const queryClient = useQueryClient();
   const [payingId, setPayingId] = useState(null);
   const { data: bookings = [], isLoading } = useQuery({
     queryKey: ['my-bookings'],
     queryFn: async () => (await api.get('/bookings/my')).data.data,
+    refetchInterval: 15000,
   });
 
   const handlePayNow = async (booking) => {
@@ -104,6 +117,9 @@ export function FarmerBookingsPage() {
               )}
 
               <div className="flex flex-wrap items-center gap-2">
+                {b.bookingStatus === 'PENDING_PAYMENT' && b.holdExpiresAt && (
+                  <HoldCountdown expiresAt={b.holdExpiresAt} />
+                )}
                 {b.bookingStatus === 'PENDING_PAYMENT' && b.paymentStatus !== 'PAID' && (
                   <button
                     onClick={() => handlePayNow(b)}
