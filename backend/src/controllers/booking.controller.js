@@ -387,9 +387,12 @@ export const confirmBookingReturn = asyncHandler(async (req, res) => {
     userId: booking.farmerId,
     title: `Equipment Returned: ${booking.bookingNumber}`,
     message: `The rental owner confirmed return of the equipment at ${actualReturnAt.toLocaleString('en-IN')}.`,
+    titleHi: `उपकरण वापसी की पुष्टि: ${booking.bookingNumber}`,
+    messageHi: `किराया मालिक ने ${booking.bookingNumber} के उपकरण की वापसी की पुष्टि कर दी है (${actualReturnAt.toLocaleString('hi-IN')}).`,
     type: NOTIFICATION_TYPES.EQUIPMENT_RETURNED,
     relatedBookingId: booking._id,
     idempotencyKey: `equipment-returned-${booking._id}`,
+    alsoEmail: true,
   });
   return sendSuccess(res, {
     message: 'Equipment return confirmed',
