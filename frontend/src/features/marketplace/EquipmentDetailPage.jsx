@@ -56,8 +56,9 @@ export function EquipmentDetailPage() {
   const { user } = useSelector((state) => state.auth);
   const [selectedImage, setSelectedImage] = useState(0);
 
-  const defaultStart = formatDateTimeLocal(new Date(Date.now() + 2 * 60 * 60 * 1000));
-  const defaultEnd = formatDateTimeLocal(new Date(Date.now() + 6 * 60 * 60 * 1000));
+  const bookingStartTime = Date.now();
+  const defaultStart = formatDateTimeLocal(new Date(bookingStartTime));
+  const defaultEnd = formatDateTimeLocal(new Date(bookingStartTime + 4 * 60 * 60 * 1000));
 
   const [startDate, setStartDate] = useState(defaultStart);
   const [endDate, setEndDate] = useState(defaultEnd);
@@ -85,15 +86,15 @@ export function EquipmentDetailPage() {
     enabled: Boolean(id),
   });
   const validDateRange = Boolean(
-    startDate && endDate && new Date(endDate).getTime() > new Date(startDate).getTime()
+    startDate && endDate && parseDateTimeLocal(endDate)?.getTime() > parseDateTimeLocal(startDate)?.getTime()
   );
   const { data: dateAvailability, isLoading: checkingAvailability, isError: availabilityError } = useQuery({
     queryKey: ['equipment-availability', id, startDate, endDate],
     queryFn: async () => (
       await api.get(`/equipment/${id}/availability`, {
         params: {
-          startDate: new Date(startDate).toISOString(),
-          endDate: new Date(endDate).toISOString(),
+          startDate: parseDateTimeLocal(startDate).toISOString(),
+          endDate: parseDateTimeLocal(endDate).toISOString(),
         },
       })
     ).data.data,
@@ -127,7 +128,7 @@ export function EquipmentDetailPage() {
         ];
 
   const durationHours = validDateRange
-    ? (new Date(endDate).getTime() - new Date(startDate).getTime()) / (60 * 60 * 1000)
+    ? (parseDateTimeLocal(endDate).getTime() - parseDateTimeLocal(startDate).getTime()) / (60 * 60 * 1000)
     : 0;
   const billableQuantity = eq.pricing.unit === 'ACRE'
     ? Number(quantity || 0)
@@ -150,8 +151,8 @@ export function EquipmentDetailPage() {
       const { data: result } = await api.post('/coupons/validate', {
         code: couponCode.trim().toUpperCase(),
         equipmentId: eq._id,
-        startDate: new Date(startDate).toISOString(),
-        endDate: new Date(endDate).toISOString(),
+        startDate: parseDateTimeLocal(startDate).toISOString(),
+        endDate: parseDateTimeLocal(endDate).toISOString(),
         quantity: billableQuantity,
         deliveryRequested,
       });
@@ -182,8 +183,8 @@ export function EquipmentDetailPage() {
       const bookingRes = await api.post('/bookings', {
         equipmentId: eq._id,
         ...(couponQuote ? { couponCode: couponQuote.code } : {}),
-        startDate: new Date(startDate).toISOString(),
-        endDate: new Date(endDate).toISOString(),
+        startDate: parseDateTimeLocal(startDate).toISOString(),
+        endDate: parseDateTimeLocal(endDate).toISOString(),
         quantity: billableQuantity,
         fieldId: fieldId || null,
         deliveryRequested,
