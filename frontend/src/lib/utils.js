@@ -8,8 +8,20 @@ export function cn(...inputs) {
 const developmentApiUrl = 'http://localhost:5000/api/v1';
 export const API_BASE_URL = import.meta.env.VITE_API_BASE_URL
   || (import.meta.env.DEV ? developmentApiUrl : `${window.location.origin}/api/v1`);
-export const SOCKET_URL = import.meta.env.VITE_SOCKET_URL
-  || (import.meta.env.DEV ? 'http://localhost:5000' : window.location.origin);
+const configuredSocketUrl = import.meta.env.VITE_SOCKET_URL?.trim();
+const socketUsesFrontendOrigin = (() => {
+  if (!configuredSocketUrl || import.meta.env.DEV) return false;
+  try {
+    return new URL(configuredSocketUrl, window.location.origin).origin === window.location.origin;
+  } catch {
+    return true;
+  }
+})();
+// Vercel serverless functions cannot hold a Socket.IO connection open. Use
+// HTTP query polling there; an explicit URL on a persistent backend enables WS.
+export const SOCKET_URL = import.meta.env.DEV
+  ? (configuredSocketUrl || 'http://localhost:5000')
+  : (configuredSocketUrl && !socketUsesFrontendOrigin ? configuredSocketUrl : '');
 export const GOOGLE_CLIENT_ID = import.meta.env.VITE_GOOGLE_CLIENT_ID || '';
 
 export function formatCurrency(amount) {

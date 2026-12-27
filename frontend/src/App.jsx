@@ -81,7 +81,25 @@ export default function App() {
       return undefined;
     }
     const socket = connectSocket(accessToken);
-    if (!socket) return undefined;
+    const liveQueryKeys = [
+      ['marketplace-equipment'], ['home-equipment'], ['nearby-equipment'], ['popular-equipment'],
+      ['equipment-detail'], ['equipment-availability'], ['owner-equipment'], ['owner-bookings'],
+      ['owner-operators'], ['owner-dashboard'], ['farmer-bookings'], ['farmer-dashboard'],
+      ['notifications'], ['unread-count'], ['/admin/bookings'], ['admin-equipment'], ['admin-dashboard'],
+    ];
+    const refreshLiveQueries = () => liveQueryKeys.forEach((queryKey) => queryClient.invalidateQueries({ queryKey }));
+    let pollTimer;
+    const startPolling = () => {
+      if (!pollTimer) pollTimer = window.setInterval(refreshLiveQueries, 12_000);
+    };
+    const stopPolling = () => {
+      if (pollTimer) window.clearInterval(pollTimer);
+      pollTimer = undefined;
+    };
+    if (!socket) {
+      startPolling();
+      return stopPolling;
+    }
     const onAvailabilityUpdate = ({ equipmentId } = {}) => {
       [
         ['marketplace-equipment'],
@@ -112,10 +130,18 @@ export default function App() {
     socket.on('availability:updated', onAvailabilityUpdate);
     socket.on('operator:status:updated', onOperatorUpdate);
     socket.on('notification:new', onNotification);
+    socket.on('connect', stopPolling);
+    socket.on('disconnect', startPolling);
+    socket.on('connect_error', startPolling);
+    if (!socket.connected) startPolling();
     return () => {
       socket.off('availability:updated', onAvailabilityUpdate);
       socket.off('operator:status:updated', onOperatorUpdate);
       socket.off('notification:new', onNotification);
+      socket.off('connect', stopPolling);
+      socket.off('disconnect', startPolling);
+      socket.off('connect_error', startPolling);
+      stopPolling();
     };
   }, [accessToken, queryClient]);
 

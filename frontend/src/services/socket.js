@@ -4,7 +4,7 @@ import { SOCKET_URL } from '@/lib/utils';
 let socketInstance = null;
 
 export function connectSocket(accessToken) {
-  if (!accessToken) return null;
+  if (!accessToken || !SOCKET_URL) return null;
   if (socketInstance) {
     if (socketInstance.auth?.token !== accessToken) {
       socketInstance.auth = { ...socketInstance.auth, token: accessToken };
