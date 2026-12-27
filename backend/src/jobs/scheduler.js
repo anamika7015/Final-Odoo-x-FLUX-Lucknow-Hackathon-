@@ -128,6 +128,7 @@ export async function processReturnRemindersAndOverdue(now = new Date()) {
           : `${equipName} for booking ${booking.bookingNumber} is due back ${formatIndiaDateTime(due)}. Please coordinate the return.`,
       messageHi: overdue ? HINDI_TEMPLATES.OVERDUE_ALERT : HINDI_TEMPLATES.RETURN_REMINDER,
       type: overdue ? NOTIFICATION_TYPES.OVERDUE_ALERT : NOTIFICATION_TYPES.RETURN_REMINDER,
+      alsoSms: role === 'farmer',
       relatedBookingId: booking._id,
       idempotencyKey: returnReminderIdempotencyKey(booking._id, now, `${role}-${userId}`),
     })));

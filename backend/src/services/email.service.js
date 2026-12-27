@@ -45,7 +45,13 @@ export async function sendEmail({ to, subject, html, text }) {
   }
 
   const client = getTransporter();
-  if (!client) return { sent: false, skipped: true };
+  if (!client) {
+    return {
+      sent: false,
+      skipped: true,
+      reason: 'Email is not configured. Set RESEND_API_KEY and EMAIL_FROM in backend/.env.',
+    };
+  }
   try {
     const info = await client.sendMail({
       from: env.emailFrom,

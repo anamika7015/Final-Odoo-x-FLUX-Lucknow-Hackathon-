@@ -13,6 +13,8 @@ export function FarmerFieldsPage() {
     district: 'Indore',
     state: 'Madhya Pradesh',
     areaAcres: '',
+    areaBigha: '',
+    acresPerBigha: '',
     cropType: '',
     notes: '',
   });
@@ -26,7 +28,7 @@ export function FarmerFieldsPage() {
     mutationFn: (payload) => api.post('/farmers/fields', payload),
     onSuccess: () => {
       toast.success('Field saved');
-      setForm({ fieldName: '', village: '', district: 'Indore', state: 'Madhya Pradesh', areaAcres: '', cropType: '', notes: '' });
+      setForm({ fieldName: '', village: '', district: 'Indore', state: 'Madhya Pradesh', areaAcres: '', areaBigha: '', acresPerBigha: '', cropType: '', notes: '' });
       queryClient.invalidateQueries({ queryKey: ['farmer-fields'] });
     },
     onError: (err) => toast.error(err.response?.data?.message || 'Could not save field'),
@@ -55,7 +57,8 @@ export function FarmerFieldsPage() {
         <input required placeholder="Village / City" value={form.village} onChange={(e) => setForm({ ...form, village: e.target.value })} className="input-field" />
         <input required placeholder="District" value={form.district} onChange={(e) => setForm({ ...form, district: e.target.value })} className="input-field" />
         <input required placeholder="State" value={form.state} onChange={(e) => setForm({ ...form, state: e.target.value })} className="input-field" />
-        <input required type="number" step="0.1" min="0.1" placeholder="Area (Acres)" value={form.areaAcres} onChange={(e) => setForm({ ...form, areaAcres: e.target.value })} className="input-field" />
+        <label className="text-xs font-medium">Area in acres<input required type="number" step="0.01" min="0.1" placeholder="Acres" value={form.areaAcres} onChange={(e) => setForm({ ...form, areaAcres: e.target.value, areaBigha: '' })} className="input-field mt-1" /></label>
+        <div className="sm:col-span-2"><p className="mb-1 text-xs font-semibold">Or convert local bigha to acres</p><div className="grid grid-cols-2 gap-2"><input type="number" min="0" step="0.1" placeholder="Bigha" value={form.areaBigha} onChange={(e) => { const areaBigha = e.target.value; setForm({ ...form, areaBigha, areaAcres: areaBigha && form.acresPerBigha ? String(Number((Number(areaBigha) * Number(form.acresPerBigha)).toFixed(2))) : '' }); }} className="input-field" /><input type="number" min="0.01" step="0.01" placeholder="Acres per bigha (local)" value={form.acresPerBigha} onChange={(e) => { const acresPerBigha = e.target.value; setForm({ ...form, acresPerBigha, areaAcres: form.areaBigha && acresPerBigha ? String(Number((Number(form.areaBigha) * Number(acresPerBigha)).toFixed(2))) : form.areaAcres }); }} className="input-field" /></div><p className="mt-1 text-[11px] text-[#647067]">Bigha size varies by district; enter your local conversion. The saved field area is always acres.</p></div>
         <input placeholder="Crop Type (e.g. Wheat, Soybean)" value={form.cropType} onChange={(e) => setForm({ ...form, cropType: e.target.value })} className="input-field" />
         <button type="submit" disabled={createMutation.isPending} className="btn-primary sm:col-span-3 justify-self-start">
           <Plus className="h-4 w-4" /> Add Field

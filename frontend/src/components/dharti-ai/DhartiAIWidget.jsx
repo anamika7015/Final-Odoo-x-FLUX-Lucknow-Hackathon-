@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Bot, X, Minus, Send, Sparkles } from 'lucide-react';
+import { Bot, UserRound, X, Minus, Send, Sparkles } from 'lucide-react';
 import { useSelector } from 'react-redux';
 import { api } from '@/services/api';
 
@@ -47,6 +47,88 @@ function getActionSuccessMessage(action, result) {
   return 'Your changes were saved successfully.';
 }
 
+function renderInline(text, keyPrefix) {
+  const chunks = String(text).split(/(\*\*[^*]+\*\*)/g).filter(Boolean);
+  return chunks.map((chunk, index) => {
+    const key = `${keyPrefix}-${index}`;
+    if (chunk.startsWith('**') && chunk.endsWith('**')) {
+      return <strong key={key} className="font-bold">{chunk.slice(2, -2)}</strong>;
+    }
+    return <span key={key}>{chunk}</span>;
+  });
+}
+
+function StructuredAnswer({ content }) {
+  const lines = String(content || '').replace(/\r/g, '').split('\n');
+  const blocks = [];
+  let paragraph = [];
+  let list = [];
+  let listType = '';
+  const flushParagraph = () => {
+    if (paragraph.length) blocks.push({ type: 'paragraph', text: paragraph.join(' '), key: `p-${blocks.length}` });
+    paragraph = [];
+  };
+  const flushList = () => {
+    if (list.length) blocks.push({ type: listType, items: list, key: `list-${blocks.length}` });
+    list = [];
+    listType = '';
+  };
+
+  lines.forEach((raw, index) => {
+    const line = raw.trim();
+    if (!line) {
+      flushParagraph();
+      flushList();
+      return;
+    }
+    const heading = line.match(/^(?:#{1,3}\s+|\*\*)(.+?)(?:\*\*)?$/);
+    const bullet = line.match(/^(?:[-*•]\s+)(.+)$/);
+    const numbered = line.match(/^\d+[.)]\s+(.+)$/);
+    if (heading) {
+      flushParagraph();
+      flushList();
+      blocks.push({ type: 'heading', text: heading[1].replace(/\*\*$/g, ''), key: `h-${index}` });
+    } else if (bullet || numbered) {
+      flushParagraph();
+      const nextType = numbered ? 'ordered' : 'unordered';
+      if (listType && listType !== nextType) flushList();
+      listType = nextType;
+      list.push({ text: (bullet || numbered)[1], key: `li-${index}` });
+    } else {
+      flushList();
+      if (!paragraph.length && /:$/.test(line) && line.length < 75) {
+        blocks.push({ type: 'heading', text: line.replace(/:$/, ''), key: `h-${index}` });
+      } else {
+        paragraph.push(line);
+      }
+    }
+  });
+  flushParagraph();
+  flushList();
+
+  return (
+    <div className="space-y-2 leading-relaxed">
+      {blocks.map((block) => {
+        if (block.type === 'heading') return <p key={block.key} className="font-bold text-[#1D3221]">{renderInline(block.text, block.key)}</p>;
+        if (block.type === 'unordered' || block.type === 'ordered') {
+          const List = block.type === 'ordered' ? 'ol' : 'ul';
+          return <List key={block.key} className={`space-y-1.5 pl-5 ${block.type === 'ordered' ? 'list-decimal' : 'list-disc'}`}>{block.items.map((item) => <li key={item.key} className="pl-0.5">{renderInline(item.text, item.key)}</li>)}</List>;
+        }
+        return <p key={block.key}>{renderInline(block.text, block.key)}</p>;
+      })}
+    </div>
+  );
+}
+
+function ChatAvatar({ role, avatar }) {
+  const isUser = role === 'user';
+  return (
+    <span className={`mt-1 grid h-8 w-8 shrink-0 place-items-center overflow-hidden rounded-full ring-1 ${isUser ? 'bg-[#E5F1E0] text-[#287A3D] ring-[#C9DFC2]' : 'bg-white text-[#287A3D] ring-[#DAE6D7]'}`} aria-hidden="true">
+      {isUser && avatar ? <img src={avatar} alt="" className="h-full w-full object-cover" /> : isUser ? <UserRound className="h-[17px] w-[17px]" /> : <Bot className="h-[17px] w-[17px]" />}
+    </span>
+  );
+}
+
 export function DhartiAIWidget() {
   const user = useSelector((state) => state.auth.user);
   const [open, setOpen] = useState(false);
@@ -83,7 +165,7 @@ export function DhartiAIWidget() {
         {
           id: `${Date.now()}-assistant`,
           role: 'assistant',
-          content: data.answer,
+          content: typeof data.answer === 'string' ? data.answer : JSON.stringify(data.answer, null, 2),
           action: data.action || null,
           actionStatus: data.action ? 'pending' : '',
           excludeFromAi: Boolean(data.action || data.serverResult),
@@ -186,11 +268,14 @@ export function DhartiAIWidget() {
               <button type="button" onClick={() => setOpen(false)} aria-label="Close chat" className="rounded p-1.5 hover:bg-white/15"><X className="h-4 w-4" /></button>
             </div>
           </header>
-          <div className="flex-1 space-y-3 overflow-y-auto bg-[#F8FAF6] p-4" aria-live="polite">
+          <div className="flex-1 space-y-3 overflow-y-auto bg-[#F8FAF6] p-4" aria-live="polite" aria-relevant="additions text">
             {messages.length === 0 && (
               <>
-                <div className="rounded-xl border border-[#E3E9E1] bg-white p-3 text-sm text-[#536056]">
-                  Namaste! I can explain Dharti, search live equipment, and help with your account. Every change or booking is shown for your confirmation before it is saved.
+                <div className="flex items-start gap-2">
+                  <ChatAvatar role="assistant" />
+                  <div className="max-w-[calc(100%-2.5rem)] rounded-2xl rounded-tl-md border border-[#E3E9E1] bg-white p-3 text-sm text-[#536056] shadow-sm">
+                    <StructuredAnswer content="Namaste! I can explain Dharti, search live equipment, and help with your account.\n\nEvery change or booking is shown for your confirmation before it is saved." />
+                  </div>
                 </div>
                 <div className="rounded-xl bg-[#EEF4EB] p-3 text-xs leading-relaxed text-[#536056]">
                   Chat messages are sent to Gemini. Account summaries are fetched by Dharti and are not added to AI prompts. Do not send passwords, OTPs, bank details, tax IDs, or secret keys.
@@ -200,15 +285,13 @@ export function DhartiAIWidget() {
             {messages.map((message, index) => (
               <div
                 key={message.id || `${index}-${message.role}`}
-                className={`max-w-[96%] whitespace-pre-wrap rounded-2xl px-3 py-2 text-sm ${
-                  message.role === 'user'
-                    ? 'ml-auto bg-[#287A3D] text-white'
-                    : 'mr-auto border border-[#E3E9E1] bg-white text-[#243128]'
-                }`}
+                className={`flex w-full items-end gap-2 ${message.role === 'user' ? 'flex-row-reverse' : ''}`}
               >
-                {message.content}
-                {message.action && (
-                  <div className="mt-3 rounded-xl border border-[#C9D8C6] bg-[#F8FAF6] p-3 text-[#243128]">
+                <ChatAvatar role={message.role} avatar={message.role === 'user' ? user?.avatar : null} />
+                <div className={`max-w-[calc(100%-2.5rem)] rounded-2xl px-3 py-2 text-sm shadow-sm ${message.role === 'user' ? 'rounded-br-md bg-[#287A3D] text-white' : 'rounded-bl-md border border-[#E3E9E1] bg-white text-[#243128]'}`}>
+                  {message.role === 'assistant' ? <StructuredAnswer content={message.content} /> : <p className="whitespace-pre-wrap leading-relaxed">{message.content}</p>}
+                  {message.action && (
+                    <div className="mt-3 rounded-xl border border-[#C9D8C6] bg-[#F8FAF6] p-3 text-[#243128]">
                     <p className="font-semibold">{message.action.title}</p>
                     <p className="mt-1 text-xs leading-relaxed text-[#536056]">{message.action.description}</p>
                     <details className="mt-2">
@@ -243,10 +326,19 @@ export function DhartiAIWidget() {
                       </div>
                     )}
                   </div>
-                )}
+                  )}
+                </div>
               </div>
             ))}
-            {pending && <div className="mr-auto rounded-xl border border-[#E3E9E1] bg-white px-3 py-2 text-sm text-[#647067]">DHARTI AI is typing…</div>}
+            {pending && (
+              <div className="flex items-end gap-2" role="status" aria-label="DHARTI AI is typing">
+                <ChatAvatar role="assistant" />
+                <div className="flex items-center gap-2 rounded-2xl rounded-bl-md border border-[#E3E9E1] bg-white px-3.5 py-3 text-xs font-medium text-[#647067] shadow-sm">
+                  <span>DHARTI AI is typing</span>
+                  <span className="typing-dots" aria-hidden="true"><i /><i /><i /></span>
+                </div>
+              </div>
+            )}
             {error && (
               <div role="alert" className="rounded-lg bg-red-50 p-2 text-xs text-red-700">
                 <p>{error}</p>

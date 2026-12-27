@@ -20,6 +20,10 @@ export function validateEnv() {
   if (isProd && missing.length > 0) {
     throw new Error(`Missing required production environment variables: ${missing.join(', ')}`);
   }
+  const hasSmtp = Boolean(process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS);
+  if (!process.env.RESEND_API_KEY && !hasSmtp) {
+    console.warn('[Email] Email delivery is not configured. Add RESEND_API_KEY and EMAIL_FROM to backend/.env (Resend), or configure SMTP.');
+  }
   if (aiProvider && (!aiApiKey || !aiModel)) {
     throw new Error('AI_PROVIDER requires a server-side AI API key and model configuration');
   }
@@ -63,6 +67,9 @@ export const env = {
     from: process.env.SMTP_FROM || 'Dharti Agri Rental <no-reply@dhartiagrirental.in>',
   },
   resendApiKey: process.env.RESEND_API_KEY || '',
+  twilioAccountSid: process.env.TWILIO_ACCOUNT_SID || '',
+  twilioAuthToken: process.env.TWILIO_AUTH_TOKEN || '',
+  twilioFromNumber: process.env.TWILIO_FROM_NUMBER || '',
   emailFrom: process.env.EMAIL_FROM || process.env.SMTP_FROM || 'Dharti Agri Rental <no-reply@dhartiagrirental.in>',
   aiProvider,
   aiApiKey,
@@ -73,6 +80,7 @@ export const env = {
   maxEquipmentImages: Number(process.env.MAX_EQUIPMENT_IMAGES || 4),
   maxImageSizeMb: Number(process.env.MAX_IMAGE_SIZE_MB || 5),
   bookingHoldMinutes: Number(process.env.BOOKING_HOLD_MINUTES || 10),
+  scheduleTravelBufferMinutes: Math.max(0, Number(process.env.SCHEDULE_TRAVEL_BUFFER_MINUTES || 60)),
   hourlyReminderMinutes: Number(process.env.HOURLY_REMINDER_MINUTES || 30),
   enableCron: process.env.ENABLE_CRON !== 'false',
   // Tax is configurable and defaults to 0% per agricultural farming hire rules

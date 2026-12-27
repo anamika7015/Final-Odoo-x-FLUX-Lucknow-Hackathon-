@@ -55,6 +55,7 @@ export function isBookingOverlap(aStart, aEnd, bStart, bEnd) {
 }
 
 export async function findAvailableUnit({ listingId, startDate, endDate }) {
+  const travelBufferMs = env.scheduleTravelBufferMinutes * 60_000;
   const units = await EquipmentUnit.find({
     listingId,
     availabilityStatus: { $ne: UNIT_AVAILABILITY.RETIRED },
@@ -102,8 +103,8 @@ export async function findAvailableUnit({ listingId, startDate, endDate }) {
         { bookingStatus: { $ne: BOOKING_STATUS.PENDING_PAYMENT } },
         { holdExpiresAt: { $gt: now } },
       ],
-      startDate: { $lt: new Date(endDate) },
-      endDate: { $gt: new Date(startDate) },
+      startDate: { $lt: new Date(new Date(endDate).getTime() + travelBufferMs) },
+      endDate: { $gt: new Date(new Date(startDate).getTime() - travelBufferMs) },
     });
 
     if (!conflicting) return { ...unit.toObject(), reservationLockToken: lockToken };
@@ -121,6 +122,7 @@ export async function releaseUnitReservationLock(unitId, lockToken) {
 }
 
 export async function countAvailableUnits({ listingId, startDate, endDate }) {
+  const travelBufferMs = env.scheduleTravelBufferMinutes * 60_000;
   const units = await EquipmentUnit.find({
     listingId,
     availabilityStatus: { $ne: UNIT_AVAILABILITY.RETIRED },
@@ -135,8 +137,8 @@ export async function countAvailableUnits({ listingId, startDate, endDate }) {
         { bookingStatus: { $ne: BOOKING_STATUS.PENDING_PAYMENT } },
         { holdExpiresAt: { $gt: new Date() } },
       ],
-      startDate: { $lt: new Date(endDate) },
-      endDate: { $gt: new Date(startDate) },
+      startDate: { $lt: new Date(new Date(endDate).getTime() + travelBufferMs) },
+      endDate: { $gt: new Date(new Date(startDate).getTime() - travelBufferMs) },
     }),
     MaintenanceRecord.find({
       equipmentUnitId: { $in: unitIds },

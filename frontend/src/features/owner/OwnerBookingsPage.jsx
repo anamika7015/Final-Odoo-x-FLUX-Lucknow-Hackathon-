@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { CalendarCheck, CheckCircle2, Navigation } from 'lucide-react';
 import { toast } from 'sonner';
@@ -9,6 +10,7 @@ import { formatCurrency, formatDateTime } from '@/lib/utils';
 
 export function OwnerBookingsPage() {
   const queryClient = useQueryClient();
+  const [damage, setDamage] = useState({});
   const { data: bookings = [], isLoading } = useQuery({
     queryKey: ['owner-bookings'],
     queryFn: async () => (await api.get('/owners/bookings')).data.data,
@@ -28,18 +30,28 @@ export function OwnerBookingsPage() {
   });
 
   const settleMutation = useMutation({
-    mutationFn: (id) => api.post(`/owners/bookings/${id}/settle-deposit`, { damageDeduction: 0, returnNotes: 'Returned in good condition' }),
+    mutationFn: ({ id, damageDeduction, damageReason }) => api.post(`/owners/bookings/${id}/settle-deposit`, { damageDeduction: Number(damageDeduction || 0), damageReason, returnNotes: damageReason ? 'Damage deduction recorded' : 'Returned in good condition' }),
     onSuccess: () => {
       toast.success('Deposit settled & booking completed');
       queryClient.invalidateQueries({ queryKey: ['owner-bookings'] });
     },
     onError: (err) => toast.error(err.response?.data?.message || 'Settlement failed'),
   });
+  const collectionMutation = useMutation({
+    mutationFn: ({ id, method }) => api.post(`/owners/bookings/${id}/manual-collection`, { method }),
+    onSuccess: () => {
+      toast.success('Cash/UPI collection recorded and receipt created');
+      queryClient.invalidateQueries({ queryKey: ['owner-bookings'] });
+      queryClient.invalidateQueries({ queryKey: ['owner-dashboard'] });
+      queryClient.invalidateQueries({ queryKey: ['owner-earnings'] });
+    },
+    onError: (error) => toast.error(error.response?.data?.message || 'Could not record collection'),
+  });
 
   const returnMutation = useMutation({
     mutationFn: (id) => api.patch(`/bookings/${id}/return`),
     onSuccess: () => {
-      toast.success('Equipment return confirmed; live tracking stopped');
+      toast.success('Equipment return confirmed');
       queryClient.invalidateQueries({ queryKey: ['owner-bookings'] });
       queryClient.invalidateQueries({ queryKey: ['tracking'] });
     },
@@ -76,9 +88,10 @@ export function OwnerBookingsPage() {
               </div>
 
               <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-[#E3E9E1]/70">
+                {b.paymentStatus !== 'PAID' && ['RETURN_PENDING', 'RETURNED', 'INSPECTION_PENDING', 'COMPLETED'].includes(b.bookingStatus) && <div className="flex items-center gap-1"><span className="mr-1 text-xs text-[#647067]">Record full payment:</span><button type="button" disabled={collectionMutation.isPending} onClick={() => collectionMutation.mutate({ id: b._id, method: 'CASH' })} className="btn-secondary py-1.5 text-xs">Cash</button><button type="button" disabled={collectionMutation.isPending} onClick={() => collectionMutation.mutate({ id: b._id, method: 'UPI' })} className="btn-secondary py-1.5 text-xs">UPI</button></div>}
                 {['CONFIRMED', 'READY', 'ON_THE_WAY', 'IN_PROGRESS', 'RETURN_PENDING', 'OVERDUE'].includes(b.bookingStatus) && (
                   <Link to={`/owner/tracking?bookingId=${b._id}`} className="btn-secondary py-1.5 text-xs">
-                    <Navigation className="h-3.5 w-3.5" /> Track & Share GPS
+                    <Navigation className="h-3.5 w-3.5" /> View schedule
                   </Link>
                 )}
                 <select
@@ -104,9 +117,13 @@ export function OwnerBookingsPage() {
                   <button onClick={() => updateMutation.mutate({ id: b._id, payload: { status: 'ON_THE_WAY' } })} className="btn-secondary py-1.5 text-xs">Dispatch</button>
                 )}
                 {['RETURNED', 'RETURN_PENDING', 'INSPECTION_PENDING'].includes(b.bookingStatus) && (
-                  <button onClick={() => settleMutation.mutate(b._id)} className="btn-primary py-1.5 text-xs">
+                  <div className="flex flex-wrap items-center gap-2">
+                  <input aria-label="Damage deduction amount" type="number" min="0" max={b.pricingSnapshot?.securityDeposit || 0} step="1" placeholder="Damage ₹" className="input-field w-28 py-1.5 text-xs" value={damage[b._id]?.amount || ''} onChange={(event) => setDamage({ ...damage, [b._id]: { ...damage[b._id], amount: event.target.value } })} />
+                  <input aria-label="Damage reason" maxLength={500} placeholder="Damage reason (optional)" className="input-field w-48 py-1.5 text-xs" value={damage[b._id]?.reason || ''} onChange={(event) => setDamage({ ...damage, [b._id]: { ...damage[b._id], reason: event.target.value } })} />
+                  <button onClick={() => settleMutation.mutate({ id: b._id, damageDeduction: damage[b._id]?.amount, damageReason: damage[b._id]?.reason })} className="btn-primary py-1.5 text-xs">
                     <CheckCircle2 className="h-3.5 w-3.5" /> Complete & Settle Deposit
                   </button>
+                  </div>
                 )}
                 {['RETURN_PENDING', 'OVERDUE'].includes(b.bookingStatus) && (
                   <button

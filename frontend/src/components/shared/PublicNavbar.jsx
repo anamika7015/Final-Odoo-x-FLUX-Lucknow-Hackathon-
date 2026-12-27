@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import gsap from 'gsap';
 import { BrandLogo } from '@/components/shared/BrandLogo';
+import { LanguageSwitcher } from '@/components/shared/LanguageSwitcher';
 import { api } from '@/services/api';
 import { cn, getDashboardPath } from '@/lib/utils';
 
@@ -778,6 +779,10 @@ export function PublicNavbar() {
 
         {/* Mobile Menu Toggle */}
 
+        <div className="navbar-item shrink-0">
+          <LanguageSwitcher compact />
+        </div>
+
         <button
           type="button"
           onClick={() => setOpen((value) => !value)}
@@ -810,6 +815,11 @@ export function PublicNavbar() {
           className="absolute left-0 right-0 top-full z-50 max-h-[calc(100dvh-76px)] overflow-y-auto border-t border-[#E3EAE0] bg-white/95 px-4 pb-6 pt-4 shadow-[0_20px_40px_rgba(30,60,35,0.12)] backdrop-blur-xl lg:hidden"
         >
           <div className="mx-auto max-w-xl space-y-4">
+
+            <div className="mobile-nav-item flex items-center justify-between rounded-xl bg-[#F7F9F6] px-3 py-2">
+              <span className="text-xs font-semibold text-[#667466]">भाषा / Language</span>
+              <LanguageSwitcher />
+            </div>
 
             {/* Mobile Search */}
 

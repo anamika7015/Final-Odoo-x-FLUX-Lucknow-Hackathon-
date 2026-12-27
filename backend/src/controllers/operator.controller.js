@@ -1,5 +1,5 @@
 import { BOOKING_STATUS, BOOKING_TRANSITIONS, UNIT_AVAILABILITY } from '../constants/index.js';
-import { Booking, EquipmentUnit, FuelLog, JobLog, OperatorAssignment, OperatorProfile } from '../models/index.js';
+import { Booking, EquipmentUnit, Expense, FuelLog, JobLog, OperatorAssignment, OperatorProfile } from '../models/index.js';
 import { CLOUDINARY_FOLDERS, uploadBufferToCloudinary } from '../services/cloudinary.service.js';
 import { broadcastAvailabilityUpdate, broadcastOperatorStatusUpdate } from '../services/realtime.service.js';
 import { ApiError, asyncHandler, sendSuccess } from '../utils/api.js';
@@ -96,6 +96,11 @@ export const updateOperatorJobStatus = asyncHandler(async (req, res) => {
     );
   }
   if (status === BOOKING_STATUS.IN_PROGRESS) {
+    await JobLog.findOneAndUpdate(
+      { bookingId: booking._id },
+      { $setOnInsert: { bookingId: booking._id, operatorId: req.user._id, equipmentUnitId: booking.equipmentUnitId, startedAt: new Date(), status: 'IN_PROGRESS' } },
+      { upsert: true, new: true }
+    );
     await EquipmentUnit.updateOne(
       { _id: booking.equipmentUnitId },
       { $set: { availabilityStatus: UNIT_AVAILABILITY.IN_USE, activeBookingId: booking._id } }
@@ -130,6 +135,16 @@ export const submitJobCompletion = asyncHandler(async (req, res) => {
   if (booking.bookingStatus !== BOOKING_STATUS.IN_PROGRESS) {
     throw new ApiError(400, 'Job completion can only be submitted for an in-progress booking');
   }
+  const existingJobLog = await JobLog.findOne({ bookingId: booking._id });
+  if (existingJobLog?.status === 'COMPLETED' || existingJobLog?.status === 'CONFIRMED') {
+    throw new ApiError(409, 'A completion record has already been submitted for this booking');
+  }
+  const startMeterReading = Number(req.body.startMeterReading);
+  const endMeterReading = Number(req.body.endMeterReading);
+  const areaCovered = Number(req.body.areaCovered);
+  if (![startMeterReading, endMeterReading, areaCovered].every(Number.isFinite) || startMeterReading < 0 || endMeterReading <= startMeterReading || areaCovered <= 0) {
+    throw new ApiError(400, 'Enter valid meter readings and a positive area in acres');
+  }
 
   const completionImages = [];
   if (Array.isArray(req.files) && req.files.length > 0) {
@@ -146,9 +161,9 @@ export const submitJobCompletion = asyncHandler(async (req, res) => {
         bookingId: booking._id,
         operatorId: req.user._id,
         equipmentUnitId: booking.equipmentUnitId,
-        startMeterReading: Number(req.body.startMeterReading || 0),
-        endMeterReading: Number(req.body.endMeterReading || 0),
-        areaCovered: Number(req.body.areaCovered || 0),
+        startMeterReading,
+        endMeterReading,
+        areaCovered,
         notes: req.body.notes || '',
         endedAt: new Date(),
         status: 'COMPLETED',
@@ -161,6 +176,23 @@ export const submitJobCompletion = asyncHandler(async (req, res) => {
   booking.bookingStatus = BOOKING_STATUS.RETURN_PENDING;
   booking.statusHistory.push({ status: BOOKING_STATUS.RETURN_PENDING, note: 'Operator submitted job completion', changedBy: req.user._id });
   await booking.save();
+  await EquipmentUnit.updateOne({ _id: booking.equipmentUnitId }, { $max: { currentEngineHours: endMeterReading } });
+  const operatorProfile = await OperatorProfile.findOne({ userId: req.user._id }).select('hourlyRate').lean();
+  const hourlyRate = Number(operatorProfile?.hourlyRate || 0);
+  const hoursWorked = Number((endMeterReading - startMeterReading).toFixed(2));
+  if (hourlyRate > 0 && hoursWorked > 0) {
+    await Expense.create({
+      ownerId: booking.ownerId,
+      equipmentUnitId: booking.equipmentUnitId,
+      operatorId: req.user._id,
+      category: 'OPERATOR_WAGES',
+      amount: Number((hoursWorked * hourlyRate).toFixed(2)),
+      description: `Operator wages for booking ${booking.bookingNumber}`,
+      hoursWorked,
+      hourlyRate,
+      date: new Date(),
+    });
+  }
   broadcastAvailabilityUpdate({ equipmentId: booking.equipmentId, ownerId: booking.ownerId, bookingStatus: booking.bookingStatus });
   broadcastOperatorStatusUpdate({ operatorId: req.user._id, ownerId: booking.ownerId, status: 'BOOKED' });
 

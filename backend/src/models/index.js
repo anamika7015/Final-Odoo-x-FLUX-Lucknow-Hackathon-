@@ -19,5 +19,6 @@ export { DepositTransaction } from './DepositTransaction.js';
 export { RefreshToken } from './RefreshToken.js';
 export { AuditLog } from './AuditLog.js';
 export { SparePart } from './SparePart.js';
+export { SubsidyClaim } from './SubsidyClaim.js';
 export { SupportTicket } from './SupportTicket.js';
 export { TicketMessage } from './TicketMessage.js';

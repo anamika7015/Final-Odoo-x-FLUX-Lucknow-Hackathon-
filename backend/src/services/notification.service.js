@@ -1,5 +1,6 @@
 import { Notification, User } from '../models/index.js';
 import { sendEmail } from './email.service.js';
+import { sendSms } from './sms.service.js';
 import { env } from '../config/env.js';
 
 const escapeHtml = (value = '') =>
@@ -33,6 +34,7 @@ export async function createNotification({
   channel = 'IN_APP',
   idempotencyKey = undefined,
   alsoEmail = false,
+  alsoSms = false,
 }) {
   try {
     if (idempotencyKey) {
@@ -57,15 +59,30 @@ export async function createNotification({
       ioInstance.to(`user:${userId}`).emit('notification:new', notification);
     }
 
-    if (alsoEmail) {
-      const user = await User.findById(userId).select('email name').lean();
+    if (alsoEmail || alsoSms) {
+      const user = await User.findById(userId).select('email name phone').lean();
+      if (alsoSms && user?.phone) {
+        try {
+          const result = await sendSms({ to: user.phone, body: messageHi || message });
+          if (!result.sent) console.info(`[SMS] ${result.reason}`);
+        } catch (error) {
+          console.warn('[SMS] Delivery failed:', error.message);
+        }
+      }
       if (user?.email) {
-        await sendEmail({
+        if (!alsoEmail) return notification;
+        const result = await sendEmail({
           to: user.email,
           subject: `Dharti Agri Rental — ${title}`,
           text: `${message}${messageHi ? `\n\n${messageHi}` : ''}`,
           html: notificationEmail({ name: user.name, title, message, messageHi }),
         });
+        if (!result.sent) {
+          console.warn('[Notification] Email was not delivered', {
+            userId: String(userId),
+            reason: result.reason || result.error || 'unknown email delivery error',
+          });
+        }
       }
     }
 

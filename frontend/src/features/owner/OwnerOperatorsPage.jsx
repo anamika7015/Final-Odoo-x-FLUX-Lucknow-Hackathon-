@@ -8,7 +8,7 @@ import { StatusBadge } from '@/components/shared/StatusBadge';
 
 export function OwnerOperatorsPage() {
   const queryClient = useQueryClient();
-  const [form, setForm] = useState({ name: '', email: '', mobileNumber: '', licenseNumber: '', experienceYears: '' });
+  const [form, setForm] = useState({ name: '', email: '', mobileNumber: '', licenseNumber: '', experienceYears: '', hourlyRate: '' });
   const [formErrors, setFormErrors] = useState({});
 
   const updateFormField = (field, value) => {
@@ -25,7 +25,7 @@ export function OwnerOperatorsPage() {
     mutationFn: (payload) => api.post('/owners/operators', payload),
     onSuccess: () => {
       toast.success('Operator account created');
-      setForm({ name: '', email: '', mobileNumber: '', licenseNumber: '', experienceYears: '' });
+      setForm({ name: '', email: '', mobileNumber: '', licenseNumber: '', experienceYears: '', hourlyRate: '' });
       setFormErrors({});
       queryClient.invalidateQueries({ queryKey: ['owner-operators'] });
     },
@@ -38,13 +38,13 @@ export function OwnerOperatorsPage() {
 
   return (
     <div className="space-y-6">
-      <PageHeader title="Operators" description="Manage machine operators who execute assigned jobs and share live GPS." />
+      <PageHeader title="Operators" description="Manage machine operators, hourly pay rates, and assigned equipment jobs." />
 
       <form
         onSubmit={(e) => {
           e.preventDefault();
           setFormErrors({});
-          createMutation.mutate({ ...form, experienceYears: Number(form.experienceYears || 0) });
+          createMutation.mutate({ ...form, experienceYears: Number(form.experienceYears || 0), hourlyRate: Number(form.hourlyRate || 0) });
         }}
         className="card p-5 grid grid-cols-1 gap-3 sm:grid-cols-3"
       >
@@ -79,6 +79,7 @@ export function OwnerOperatorsPage() {
           <input min={0} max={60} step={1} type="number" placeholder="Experience (years)" value={form.experienceYears} onChange={(e) => updateFormField('experienceYears', e.target.value)} className="input-field" aria-invalid={Boolean(formErrors.experienceYears)} />
           {formErrors.experienceYears && <p role="alert" className="mt-1 text-xs text-red-700">{formErrors.experienceYears}</p>}
         </div>
+        <input min={0} step="0.01" type="number" placeholder="Wage per hour (₹)" value={form.hourlyRate} onChange={(e) => updateFormField('hourlyRate', e.target.value)} className="input-field" />
         <button type="submit" disabled={createMutation.isPending} className="btn-primary">
           <Plus className="h-4 w-4" /> Add Operator
         </button>

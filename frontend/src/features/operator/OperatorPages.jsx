@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useState } from 'react';
 import { CalendarCheck, CheckCircle2, Fuel, Navigation } from 'lucide-react';
 import { toast } from 'sonner';
 import { api } from '@/services/api';
@@ -110,6 +111,7 @@ export function OperatorActiveTripPage() {
                   </button>
                 )}
               </div>
+              {job.bookingStatus === 'IN_PROGRESS' && <JobCompletionForm job={job} />}
               <EquipmentTimeline booking={job} />
               <BookingReturnCountdown booking={job} />
             </div>
@@ -118,4 +120,35 @@ export function OperatorActiveTripPage() {
       )}
     </div>
   );
+}
+
+function JobCompletionForm({ job }) {
+  const queryClient = useQueryClient();
+  const [values, setValues] = useState({ startMeterReading: '', endMeterReading: '', areaCovered: '', notes: '' });
+  const [photos, setPhotos] = useState([]);
+  const completionMutation = useMutation({
+    mutationFn: () => {
+      const body = new FormData();
+      Object.entries(values).forEach(([key, value]) => body.append(key, value));
+      photos.forEach((photo) => body.append('photos', photo));
+      return api.post(`/operators/jobs/${job._id}/completion`, body);
+    },
+    onSuccess: () => {
+      toast.success('Work log submitted for farmer confirmation');
+      queryClient.invalidateQueries({ queryKey: ['operator-jobs'] });
+      queryClient.invalidateQueries({ queryKey: ['my-bookings'] });
+    },
+    onError: (error) => toast.error(error.response?.data?.message || 'Could not submit work log'),
+  });
+  return <form className="rounded-lg border border-[#E3E9E1] bg-[#F8FAF6] p-4" onSubmit={(event) => { event.preventDefault(); completionMutation.mutate(); }}>
+    <h4 className="mb-3 text-sm font-bold">Record completed field work</h4>
+    <div className="grid gap-3 sm:grid-cols-3">
+      <label className="text-xs font-semibold">Start hour meter<input required type="number" min="0" step="0.1" className="input-field mt-1" value={values.startMeterReading} onChange={(event) => setValues({ ...values, startMeterReading: event.target.value })} /></label>
+      <label className="text-xs font-semibold">End hour meter<input required type="number" min={values.startMeterReading || 0} step="0.1" className="input-field mt-1" value={values.endMeterReading} onChange={(event) => setValues({ ...values, endMeterReading: event.target.value })} /></label>
+      <label className="text-xs font-semibold">Area completed (acres)<input required type="number" min="0.1" step="0.1" className="input-field mt-1" value={values.areaCovered} onChange={(event) => setValues({ ...values, areaCovered: event.target.value })} /></label>
+      <label className="text-xs font-semibold sm:col-span-2">Work notes<input className="input-field mt-1" maxLength="500" value={values.notes} onChange={(event) => setValues({ ...values, notes: event.target.value })} /></label>
+      <label className="text-xs font-semibold">Finished field photos<input type="file" accept="image/*" multiple className="input-field mt-1" onChange={(event) => setPhotos(Array.from(event.target.files || []).slice(0, 4))} /></label>
+    </div>
+    <button type="submit" disabled={completionMutation.isPending} className="btn-primary mt-3 py-2 text-xs">{completionMutation.isPending ? 'Submitting…' : 'Submit work record'}</button>
+  </form>;
 }

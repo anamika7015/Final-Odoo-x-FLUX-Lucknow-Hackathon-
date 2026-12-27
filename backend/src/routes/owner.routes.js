@@ -16,6 +16,14 @@ import {
   listMaintenance,
   listOperators,
   listOwnerBookings,
+  listSpareParts,
+  createSparePart,
+  updateSparePart,
+  deleteSparePart,
+  listSubsidyClaims,
+  createSubsidyClaim,
+  updateSubsidyClaim,
+  recordManualCollection,
   listOwnerEquipment,
   settleDeposit,
   updateEquipment,
@@ -43,6 +51,11 @@ import {
   expenseSchema,
   fuelLogSchema,
   maintenanceSchema,
+  manualCollectionSchema,
+  sparePartSchema,
+  sparePartUpdateSchema,
+  subsidyClaimCreateSchema,
+  subsidyClaimUpdateSchema,
   operatorCreateSchema,
   ownerOnboardingSchema,
 } from '../validators/index.js';
@@ -70,6 +83,7 @@ router.post('/equipment/:id/images', uploadImages.array('images', 4), verifyUplo
 router.delete('/equipment/:id/images/:imageId', deleteEquipmentImage);
 
 router.get('/bookings', listOwnerBookings);
+router.post('/bookings/:id/manual-collection', validate(manualCollectionSchema), recordManualCollection);
 router.patch('/bookings/:id/status', validate(bookingStatusUpdateSchema), updateOwnerBookingStatus);
 router.post('/bookings/:id/settle-deposit', validate(depositSettleSchema), settleDeposit);
 
@@ -82,5 +96,12 @@ router.post('/maintenance', validate(maintenanceSchema), createMaintenance);
 router.get('/expenses', listExpensesAndFuel);
 router.post('/expenses', validate(expenseSchema), createExpense);
 router.post('/fuel', validate(fuelLogSchema), createFuelLog);
+router.get('/spare-parts', listSpareParts);
+router.post('/spare-parts', validate(sparePartSchema), createSparePart);
+router.patch('/spare-parts/:id', validate(sparePartUpdateSchema), updateSparePart);
+router.delete('/spare-parts/:id', deleteSparePart);
+router.get('/subsidy-claims', listSubsidyClaims);
+router.post('/subsidy-claims', validate(subsidyClaimCreateSchema), createSubsidyClaim);
+router.patch('/subsidy-claims/:id', validate(subsidyClaimUpdateSchema), updateSubsidyClaim);
 
 export default router;

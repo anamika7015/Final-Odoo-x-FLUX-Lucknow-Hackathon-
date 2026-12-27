@@ -4,6 +4,7 @@ import { useSelector } from 'react-redux';
 import { useQuery } from '@tanstack/react-query';
 import { Bell, Menu, Store } from 'lucide-react';
 import { DashboardSidebar } from '@/components/dashboard/DashboardSidebar';
+import { LanguageSwitcher } from '@/components/shared/LanguageSwitcher';
 import { api } from '@/services/api';
 
 export function DashboardLayout() {
@@ -46,6 +47,7 @@ export function DashboardLayout() {
           </div>
 
           <div className="flex items-center gap-2.5">
+            <LanguageSwitcher compact />
             <Link to="/marketplace" className="btn-secondary py-2 text-xs hidden sm:inline-flex">
               <Store className="h-3.5 w-3.5" /> Marketplace
             </Link>

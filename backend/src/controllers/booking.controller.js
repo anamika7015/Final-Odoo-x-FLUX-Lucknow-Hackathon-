@@ -17,6 +17,7 @@ import {
   EquipmentUnit,
   FarmerField,
   FarmerProfile,
+  JobLog,
   OwnerProfile,
   OperatorAssignment,
   User,
@@ -394,6 +395,64 @@ export const confirmBookingReturn = asyncHandler(async (req, res) => {
     message: 'Equipment return confirmed',
     data: { bookingId: booking._id, bookingStatus: booking.bookingStatus, actualReturnAt },
   });
+});
+
+export const getBookingJobLog = asyncHandler(async (req, res) => {
+  const booking = await Booking.findById(req.params.id).select('farmerId ownerId operatorId').lean();
+  if (!booking) throw new ApiError(404, 'Booking not found');
+  const userId = String(req.user._id);
+  if (req.user.role !== ROLES.SUPER_ADMIN && ![booking.farmerId, booking.ownerId, booking.operatorId].some((id) => String(id) === userId)) {
+    throw new ApiError(403, 'You cannot view this job record');
+  }
+  const jobLog = await JobLog.findOne({ bookingId: req.params.id }).lean();
+  return sendSuccess(res, { message: 'Job record fetched', data: jobLog });
+});
+
+export const confirmJobLog = asyncHandler(async (req, res) => {
+  const booking = await Booking.findOne({ _id: req.params.id, farmerId: req.user._id });
+  if (!booking) throw new ApiError(404, 'Booking not found');
+  const jobLog = await JobLog.findOne({ bookingId: booking._id });
+  if (!jobLog || jobLog.status !== 'COMPLETED') throw new ApiError(409, 'The operator has not submitted a completed job record yet');
+  jobLog.farmerConfirmation = true;
+  jobLog.farmerConfirmedAt = new Date();
+  jobLog.status = 'CONFIRMED';
+  const listing = await EquipmentListing.findById(booking.equipmentId).lean();
+  if (listing) {
+    const measuredQuantity = listing.pricing.unit === 'HOUR'
+      ? Number((jobLog.endMeterReading - jobLog.startMeterReading).toFixed(2))
+      : listing.pricing.unit === 'ACRE' ? Number(jobLog.areaCovered) : Number(booking.quantity);
+    if (measuredQuantity > 0) {
+      const coupon = booking.couponId ? await Coupon.findById(booking.couponId).lean() : null;
+      booking.quantity = measuredQuantity;
+      booking.pricingSnapshot = calculateBookingPricing({
+        listing,
+        quantity: measuredQuantity,
+        deliveryRequested: booking.deliveryRequested,
+        groupDiscountPercent: booking.groupBooking?.agreedDiscountPercent || 0,
+        coupon,
+      });
+    }
+  }
+  await jobLog.save();
+  await booking.save();
+  await createNotification({
+    userId: booking.ownerId,
+    title: `Work confirmed: ${booking.bookingNumber}`,
+    message: `The farmer confirmed ${jobLog.areaCovered} acres and ${Math.max(0, jobLog.endMeterReading - jobLog.startMeterReading)} equipment hours. Final bill: ₹${booking.pricingSnapshot.totalAmount}.`,
+    type: NOTIFICATION_TYPES.SCHEDULE_CHANGE,
+    relatedBookingId: booking._id,
+  });
+  await createNotification({
+    userId: booking.farmerId,
+    title: `Final work bill: ${booking.bookingNumber}`,
+    message: `Confirmed work: ${jobLog.areaCovered} acres, ${Math.max(0, jobLog.endMeterReading - jobLog.startMeterReading)} equipment hours. Final bill ₹${booking.pricingSnapshot.totalAmount}.`,
+    messageHi: `आपके काम का विवरण दर्ज हो गया है। अंतिम बिल ₹${booking.pricingSnapshot.totalAmount} है।`,
+    type: NOTIFICATION_TYPES.SCHEDULE_CHANGE,
+    relatedBookingId: booking._id,
+    alsoEmail: true,
+    alsoSms: true,
+  });
+  return sendSuccess(res, { message: 'Work record confirmed', data: jobLog });
 });
 
 export const requestExtension = asyncHandler(async (req, res) => {

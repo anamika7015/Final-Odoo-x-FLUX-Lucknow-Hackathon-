@@ -56,6 +56,7 @@ async function markBookingPaid({ booking, paymentDoc, razorpayPaymentId = '', ra
       message: `₹${paymentDoc.amount} received. Your booking is now confirmed.`,
       messageHi: HINDI_TEMPLATES.BOOKING_CONFIRMED,
       type: NOTIFICATION_TYPES.PAYMENT_SUCCESS,
+      alsoSms: true,
       relatedBookingId: booking._id,
       idempotencyKey: `pay-farmer-${paymentDoc._id}`,
       alsoEmail: true,

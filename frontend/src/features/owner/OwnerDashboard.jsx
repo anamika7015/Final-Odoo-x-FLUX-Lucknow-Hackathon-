@@ -42,6 +42,7 @@ export function OwnerDashboard() {
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
         <StatCard title="Total Earnings" value={formatCurrency(stats.totalEarnings)} subtitle={`Pending payout: ${formatCurrency(stats.pendingPayouts)}`} icon={Wallet} tone="green" />
         <StatCard title="Today's Earnings" value={formatCurrency(stats.todayEarnings)} subtitle="After refunds and commission" icon={Wallet} tone="green" />
+        <StatCard title="Last 7 Days" value={formatCurrency(stats.weeklyEarnings)} subtitle="Owner net collected" icon={Wallet} tone="earth" />
         <StatCard title="This Month" value={formatCurrency(stats.monthlyEarnings)} subtitle={`Refunds ${formatCurrency(stats.totalRefunds)} • Pending ${formatCurrency(stats.pendingRefunds)}`} icon={Wallet} tone="earth" />
         <StatCard title="Equipment Units" value={`${stats.availableUnits || 0} / ${stats.totalUnits || 0}`} subtitle={`${stats.totalListings || 0} listings • ${stats.utilizationPercent || 0}% utilized`} icon={Tractor} tone="green" />
         <StatCard title="Active Rentals" value={stats.activeRentals || 0} subtitle={`${stats.upcomingBookings || 0} upcoming`} icon={CalendarCheck} tone="earth" />
@@ -86,6 +87,11 @@ export function OwnerDashboard() {
             <span className="font-bold text-[#17221A]">{formatCurrency(stats.platformCommission)}</span>
           </div>
         </div>
+      </div>
+
+      <div className="grid gap-4 lg:grid-cols-2">
+        <section className="card overflow-hidden"><h2 className="border-b border-[#E3E9E1] px-4 py-3 text-sm font-bold">Income, cost and utilization by machine</h2><div className="overflow-x-auto"><table className="w-full text-left text-xs"><thead className="bg-[#F8FAF6] text-[#647067]"><tr><th className="px-3 py-2">Machine</th><th className="px-3 py-2">Jobs</th><th className="px-3 py-2">Booked hrs (30d)</th><th className="px-3 py-2">Use</th><th className="px-3 py-2">Income</th><th className="px-3 py-2">Costs</th><th className="px-3 py-2">Net</th></tr></thead><tbody className="divide-y divide-[#E3E9E1]">{(data?.unitPerformance || []).map((row) => <tr key={row.unitId}><td className="px-3 py-2">{row.equipmentName} · {row.assetCode}</td><td className="px-3 py-2">{row.bookings}</td><td className="px-3 py-2">{row.bookedHoursLast30Days}</td><td className="px-3 py-2">{row.utilizationLast30Days}%</td><td className="px-3 py-2">{formatCurrency(row.ownerRevenue)}</td><td className="px-3 py-2">{formatCurrency(row.operatingCost)}</td><td className="px-3 py-2 font-semibold">{formatCurrency(row.net)}</td></tr>)}</tbody></table></div></section>
+        <section className="card overflow-hidden"><h2 className="border-b border-[#E3E9E1] px-4 py-3 text-sm font-bold">Outstanding by village</h2><div className="overflow-x-auto"><table className="w-full text-left text-xs"><thead className="bg-[#F8FAF6] text-[#647067]"><tr><th className="px-3 py-2">Village</th><th className="px-3 py-2">Bookings due</th><th className="px-3 py-2">Amount due</th></tr></thead><tbody className="divide-y divide-[#E3E9E1]">{(data?.receivablesByVillage || []).map((row) => <tr key={row.village}><td className="px-3 py-2">{row.village}</td><td className="px-3 py-2">{row.bookingCount}</td><td className="px-3 py-2 font-semibold">{formatCurrency(row.amountDue)}</td></tr>)}</tbody></table></div>{!data?.receivablesByVillage?.length && <p className="p-4 text-xs text-[#647067]">No outstanding bookings.</p>}</section>
       </div>
 
       <div className="card p-5">

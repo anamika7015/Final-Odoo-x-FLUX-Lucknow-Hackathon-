@@ -81,6 +81,7 @@ export function FarmerBookingsPage() {
                   <p className="text-xs text-[#647067]">
                     {formatDateTime(b.startDate)} → {formatDateTime(b.endDate)} • Qty: {b.quantity} {b.rentalUnit}
                   </p>
+                  {b.queuePosition && <p className="mt-1 text-xs text-[#647067]">Request queue position: {b.queuePosition}</p>}
                 </div>
                 <div className="text-right">
                   <p className="text-lg font-bold text-[#287A3D]">{formatCurrency(b.pricingSnapshot?.totalAmount)}</p>
@@ -115,7 +116,7 @@ export function FarmerBookingsPage() {
                 )}
                 {['ON_THE_WAY', 'IN_PROGRESS', 'CONFIRMED', 'READY', 'RETURN_PENDING', 'OVERDUE'].includes(b.bookingStatus) && (
                   <Link to={`/farmer/tracking?bookingId=${b._id}`} className="btn-primary py-1.5 text-xs">
-                    <Navigation className="h-3.5 w-3.5" /> Live Tracking
+                    <Navigation className="h-3.5 w-3.5" /> Equipment Schedule
                   </Link>
                 )}
                 {['PENDING_PAYMENT', 'CONFIRMED', 'READY'].includes(b.bookingStatus) && (

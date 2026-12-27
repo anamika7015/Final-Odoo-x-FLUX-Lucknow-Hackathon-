@@ -30,6 +30,11 @@
   .tracking-farmer-marker {
     transition: none;
   }
+
+  .typing-dots i {
+    animation: none;
+    opacity: .75;
+  }
 }
 
 .tracking-tractor-marker,
@@ -43,6 +48,29 @@
 
 .home-carousel::-webkit-scrollbar {
   display: none;
+}
+
+.typing-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 12px;
+}
+
+.typing-dots i {
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: #6d806e;
+  animation: chat-dot-bounce 1.05s ease-in-out infinite;
+}
+
+.typing-dots i:nth-child(2) { animation-delay: 140ms; }
+.typing-dots i:nth-child(3) { animation-delay: 280ms; }
+
+@keyframes chat-dot-bounce {
+  0%, 60%, 100% { opacity: .42; transform: translateY(0); }
+  30% { opacity: 1; transform: translateY(-4px); }
 }
 
 @layer components {

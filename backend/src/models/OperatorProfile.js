@@ -5,6 +5,7 @@ const operatorProfileSchema = new mongoose.Schema(
     userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
     ownerId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true, index: true },
     mobileNumber: { type: String, required: true, trim: true },
+    hourlyRate: { type: Number, min: 0, default: 0 },
     availabilityStatus: {
       type: String,
       enum: ['AVAILABLE', 'ON_TRIP', 'OFF_DUTY', 'UNAVAILABLE'],

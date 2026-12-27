@@ -319,6 +319,7 @@ export const operatorCreateSchema = z.object({
   password: z.preprocess((value) => value === '' ? undefined : value, z.string().min(8).optional()),
   licenseNumber: z.string().trim().max(50).optional(),
   experienceYears: z.coerce.number().min(0).max(60).optional(),
+  hourlyRate: z.coerce.number().min(0).optional(),
   village: z.string().trim().max(120).optional(),
 });
 
@@ -352,6 +353,9 @@ export const fuelLogSchema = z.object({
 
 export const expenseSchema = z.object({
   equipmentUnitId: z.string().optional().nullable(),
+  operatorId: z.string().optional().nullable(),
+  hoursWorked: z.coerce.number().min(0).optional(),
+  hourlyRate: z.coerce.number().min(0).optional(),
   category: z.enum(Object.values(EXPENSE_CATEGORIES)),
   amount: z.coerce.number().positive(),
   description: z.string().min(3).max(500),
@@ -362,4 +366,34 @@ export const depositSettleSchema = z.object({
   damageDeduction: z.coerce.number().min(0).default(0),
   damageReason: z.string().max(500).optional(),
   returnNotes: z.string().max(500).optional(),
+});
+
+export const manualCollectionSchema = z.object({
+  method: z.enum(['CASH', 'UPI']),
+  note: z.string().trim().max(240).optional(),
+});
+
+export const sparePartSchema = z.object({
+  name: z.string().trim().min(2).max(120),
+  sku: z.string().trim().max(80).optional(),
+  quantity: z.coerce.number().min(0),
+  lowStockThreshold: z.coerce.number().min(0).default(3),
+  unitCost: z.coerce.number().min(0).default(0),
+  compatibleModels: z.string().trim().max(200).optional(),
+});
+
+export const sparePartUpdateSchema = sparePartSchema.partial();
+
+export const subsidyClaimCreateSchema = z.object({
+  equipmentUnitId: z.string().regex(/^[a-f\d]{24}$/i),
+  purchaseCost: z.coerce.number().positive(),
+  subsidyPercent: z.coerce.number().min(0).max(100).default(40),
+  applicationReference: z.string().trim().max(120).optional(),
+  notes: z.string().trim().max(1000).optional(),
+});
+
+export const subsidyClaimUpdateSchema = z.object({
+  status: z.enum(['DRAFT', 'SUBMITTED', 'APPROVED', 'REJECTED', 'RECEIVED']).optional(),
+  applicationReference: z.string().trim().max(120).optional(),
+  notes: z.string().trim().max(1000).optional(),
 });

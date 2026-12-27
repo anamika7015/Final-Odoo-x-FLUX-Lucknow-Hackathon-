@@ -8,6 +8,7 @@ import {
   ChevronLeft,
   ChevronRight,
   CreditCard,
+  Download,
   Eye,
   PlusCircle,
   PauseCircle,
@@ -503,10 +504,33 @@ export function AdminReportsPage() {
 
   const owners = ownersData?.owners || [];
   const summary = data?.summary || {};
+  const reportRows = {
+    bookingsByStatus: Array.isArray(data?.bookingsByStatus) ? data.bookingsByStatus : [],
+    paymentsByStatus: Array.isArray(data?.paymentsByStatus) ? data.paymentsByStatus : [],
+    bookingsByRegion: Array.isArray(data?.bookingsByRegion) ? data.bookingsByRegion : [],
+    topOwners: Array.isArray(data?.topOwners) ? data.topOwners : [],
+    receivablesByVillage: Array.isArray(data?.receivablesByVillage) ? data.receivablesByVillage : [],
+  };
   const inputClass = 'input-field mt-1';
+  const downloadReport = () => {
+    const records = [
+      ['Section', 'Name', 'Count', 'Amount'],
+      ...reportRows.bookingsByStatus.map((row) => ['Bookings by status', row._id, row.count, '']),
+      ...reportRows.paymentsByStatus.map((row) => ['Payments by status', row._id, row.count, row.amount]),
+      ...reportRows.bookingsByRegion.map((row) => ['Bookings by region', [row._id?.state, row._id?.district].filter(Boolean).join(' / '), row.count, '']),
+      ...reportRows.topOwners.map((row) => ['Top owners', row.ownerName || 'Deleted owner', row.bookingCount, row.grossAmount]),
+      ...reportRows.receivablesByVillage.map((row) => ['Receivables by village', row.village, row.bookingCount, row.amountDue]),
+    ];
+    const csv = records.map((record) => record.map((value) => `"${String(value ?? '').replaceAll('"', '""')}"`).join(',')).join('\n');
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+    link.download = 'dharti-platform-report.csv';
+    link.click();
+    URL.revokeObjectURL(link.href);
+  };
   return (
     <div className="space-y-5">
-      <PageHeader title="Platform Reports" description="Analyze booking activity, regional demand, payment collection, refunds and owner earnings." />
+      <PageHeader title="Platform Reports" description="Analyze booking activity, regional demand, payment collection, refunds and owner earnings." actions={data && <button type="button" onClick={downloadReport} className="btn-secondary"><Download className="h-4 w-4" /> Export CSV</button>} />
       <form className="card grid gap-3 p-4 sm:grid-cols-2 lg:grid-cols-4" onSubmit={(event) => {
         event.preventDefault();
         setFilters(Object.fromEntries(Object.entries(form).filter(([, value]) => value)));

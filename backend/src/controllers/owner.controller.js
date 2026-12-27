@@ -1,4 +1,5 @@
 import bcrypt from 'bcryptjs';
+import mongoose from 'mongoose';
 import { randomUUID } from 'node:crypto';
 import {
   ACTIVE_HOLD_STATUSES,
@@ -24,6 +25,7 @@ import {
   OwnerProfile,
   Payment,
   SparePart,
+  SubsidyClaim,
   User,
 } from '../models/index.js';
 import { logAudit } from '../services/audit.service.js';
@@ -207,12 +209,13 @@ export const getOwnerDashboard = asyncHandler(async (req, res) => {
         .populate('equipmentId', 'name pricing')
         .populate('farmerId', 'name phone')
         .populate('operatorId', 'name phone')
+        .populate('fieldId', 'fieldName village district')
         .sort({ createdAt: -1 })
         .lean(),
       Payment.find({
         ownerId,
         status: { $in: [PAYMENT_STATUS.PAID, PAYMENT_STATUS.PARTIALLY_REFUNDED, PAYMENT_STATUS.REFUNDED, PAYMENT_STATUS.REFUND_PENDING] },
-      }).populate('bookingId', 'bookingStatus').sort({ paidAt: -1, createdAt: -1 }).lean(),
+      }).populate('bookingId', 'bookingStatus equipmentUnitId').sort({ paidAt: -1, createdAt: -1 }).lean(),
       OperatorProfile.countDocuments({ ownerId }),
       MaintenanceRecord.find({ ownerId, status: { $in: ['SCHEDULED', 'IN_PROGRESS'] } }).limit(5).lean(),
       Expense.find({ ownerId }).lean(),
@@ -233,12 +236,58 @@ export const getOwnerDashboard = asyncHandler(async (req, res) => {
   const todayEarnings = financials
     .filter(({ payment }) => paidOn(payment) === todayKey)
     .reduce((sum, entry) => sum + entry.ownerNet, 0);
+  const weekStart = Date.now() - 7 * 24 * 60 * 60 * 1000;
+  const weeklyEarnings = financials
+    .filter(({ payment }) => new Date(payment.paidAt || payment.createdAt).getTime() >= weekStart)
+    .reduce((sum, entry) => sum + entry.ownerNet, 0);
   const monthlyEarnings = financials
     .filter(({ payment }) => paidOn(payment).startsWith(monthKey))
     .reduce((sum, entry) => sum + entry.ownerNet, 0);
   const totalExpenses =
     expenses.reduce((s, e) => s + Number(e.amount || 0), 0) +
     fuelLogs.reduce((s, f) => s + Number(f.totalAmount || 0), 0);
+
+  const unitPerformanceMap = new Map(units.map((unit) => [String(unit._id), {
+    unitId: unit._id,
+    assetCode: unit.assetCode,
+    equipmentName: listings.find((listing) => String(listing._id) === String(unit.listingId))?.name || 'Equipment',
+    bookings: 0,
+    bookedHoursLast30Days: 0,
+    ownerRevenue: 0,
+    operatingCost: 0,
+  }]));
+  for (const booking of bookings) {
+    const row = unitPerformanceMap.get(String(booking.equipmentUnitId));
+    if (row) {
+      row.bookings += 1;
+      const windowEnd = Date.now();
+      const windowStart = windowEnd - 30 * 24 * 60 * 60 * 1000;
+      const overlapStart = Math.max(new Date(booking.startDate).getTime(), windowStart);
+      const overlapEnd = Math.min(new Date(booking.endDate).getTime(), windowEnd);
+      if (Number.isFinite(overlapStart) && Number.isFinite(overlapEnd) && overlapEnd > overlapStart) row.bookedHoursLast30Days += (overlapEnd - overlapStart) / 3_600_000;
+    }
+  }
+  for (const { payment, ownerNet } of financials) {
+    const row = unitPerformanceMap.get(String(payment.bookingId?.equipmentUnitId));
+    if (row) row.ownerRevenue += ownerNet;
+  }
+  for (const expense of expenses) {
+    const row = unitPerformanceMap.get(String(expense.equipmentUnitId));
+    if (row) row.operatingCost += Number(expense.amount || 0);
+  }
+  for (const log of fuelLogs) {
+    const row = unitPerformanceMap.get(String(log.equipmentUnitId));
+    if (row) row.operatingCost += Number(log.totalAmount || 0);
+  }
+  const receivablesByVillageMap = new Map();
+  for (const booking of bookings) {
+    if (booking.paymentStatus === PAYMENT_STATUS.PAID || [BOOKING_STATUS.CANCELLED, BOOKING_STATUS.EXPIRED].includes(booking.bookingStatus)) continue;
+    const village = booking.fieldId?.village || booking.deliveryLocation?.address?.village || 'Village not recorded';
+    const current = receivablesByVillageMap.get(village) || { village, bookingCount: 0, amountDue: 0 };
+    current.bookingCount += 1;
+    current.amountDue += Number(booking.pricingSnapshot?.totalAmount || 0);
+    receivablesByVillageMap.set(village, current);
+  }
 
   const monthlyMap = new Map();
   const currentParts = new Intl.DateTimeFormat('en-CA', {
@@ -282,6 +331,7 @@ export const getOwnerDashboard = asyncHandler(async (req, res) => {
         overdueEquipment: bookings.filter((b) => b.bookingStatus === BOOKING_STATUS.OVERDUE).length,
         totalEarnings,
         todayEarnings,
+        weeklyEarnings,
         monthlyEarnings,
         totalRefunds,
         pendingRefunds,
@@ -303,6 +353,8 @@ export const getOwnerDashboard = asyncHandler(async (req, res) => {
       recentBookings: bookings.slice(0, 8),
       recentPayments: payments.slice(0, 6),
       maintenanceAlerts,
+      unitPerformance: [...unitPerformanceMap.values()].map((row) => ({ ...row, bookedHoursLast30Days: Number(row.bookedHoursLast30Days.toFixed(1)), utilizationLast30Days: Math.min(100, Math.round((row.bookedHoursLast30Days / 720) * 100)), net: row.ownerRevenue - row.operatingCost })),
+      receivablesByVillage: [...receivablesByVillageMap.values()].sort((a, b) => b.amountDue - a.amountDue),
     },
   });
 });
@@ -600,7 +652,6 @@ export const updateOwnerBookingStatus = asyncHandler(async (req, res) => {
   const { status, note = '', operatorId } = req.body;
   const booking = await Booking.findOne({ _id: req.params.id, ownerId: req.user._id });
   if (!booking) throw new ApiError(404, 'Booking not found');
-
   if (operatorId) {
     const lockToken = randomUUID();
     const now = new Date();
@@ -724,6 +775,49 @@ export const updateOwnerBookingStatus = asyncHandler(async (req, res) => {
   return sendSuccess(res, { message: 'Booking updated', data: booking });
 });
 
+export const recordManualCollection = asyncHandler(async (req, res) => {
+  const booking = await Booking.findOne({ _id: req.params.id, ownerId: req.user._id });
+  if (!booking) throw new ApiError(404, 'Booking not found');
+  if (![BOOKING_STATUS.RETURN_PENDING, BOOKING_STATUS.RETURNED, BOOKING_STATUS.INSPECTION_PENDING, BOOKING_STATUS.COMPLETED].includes(booking.bookingStatus)) {
+    throw new ApiError(400, 'Record final cash/UPI collection after the job is complete and its final bill is confirmed');
+  }
+  if (booking.paymentStatus === PAYMENT_STATUS.PAID) throw new ApiError(409, 'This booking is already marked paid');
+  const amount = Number(booking.pricingSnapshot?.totalAmount || 0);
+  if (!(amount > 0)) throw new ApiError(400, 'Booking has no payable amount');
+  const idempotencyKey = `manual-collection-${booking._id}`;
+  const payment = await Payment.findOneAndUpdate(
+    { idempotencyKey },
+    { $setOnInsert: {
+      bookingId: booking._id,
+      farmerId: booking.farmerId,
+      ownerId: booking.ownerId,
+      provider: 'MANUAL_DEMO',
+      amount,
+      status: PAYMENT_STATUS.PAID,
+      paidAt: new Date(),
+      receiptNumber: generateCode('CASH-UPI'),
+      idempotencyKey,
+      metadata: { manualMethod: req.body.method, note: req.body.note || '', recordedBy: String(req.user._id) },
+      payoutStatus: 'PENDING',
+    } },
+    { upsert: true, new: true }
+  );
+  booking.paymentStatus = PAYMENT_STATUS.PAID;
+  if (booking.bookingStatus === BOOKING_STATUS.PENDING_PAYMENT) booking.bookingStatus = BOOKING_STATUS.CONFIRMED;
+  booking.statusHistory.push({ status: booking.bookingStatus, note: `Full payment recorded by ${req.body.method}`, changedBy: req.user._id });
+  await booking.save();
+  await createNotification({
+    userId: booking.farmerId,
+    title: `Payment received: ${booking.bookingNumber}`,
+    message: `₹${amount} received by ${req.body.method}. Receipt ${payment.receiptNumber}.`,
+    type: NOTIFICATION_TYPES.PAYMENT_SUCCESS,
+    relatedBookingId: booking._id,
+    alsoEmail: true,
+    alsoSms: true,
+  });
+  return sendSuccess(res, { statusCode: 201, message: 'Manual payment recorded', data: payment });
+});
+
 export const settleDeposit = asyncHandler(async (req, res) => {
   const { damageDeduction = 0, damageReason = '', returnNotes = '' } = req.body;
   const booking = await Booking.findOne({ _id: req.params.id, ownerId: req.user._id }).populate(
@@ -832,7 +926,7 @@ export const listOperators = asyncHandler(async (req, res) => {
 });
 
 export const createOperator = asyncHandler(async (req, res) => {
-  const { name, email, mobileNumber, password, licenseNumber, experienceYears, village } = req.body;
+  const { name, email, mobileNumber, password, licenseNumber, experienceYears, village, hourlyRate } = req.body;
   const existing = await User.findOne({ email: email.toLowerCase() });
   if (existing) throw new ApiError(409, 'A user with this email already exists');
 
@@ -853,6 +947,7 @@ export const createOperator = asyncHandler(async (req, res) => {
     userId: user._id,
     ownerId: req.user._id,
     mobileNumber,
+    hourlyRate: Number(hourlyRate || 0),
     profileDetails: {
       licenseNumber: licenseNumber || '',
       experienceYears: experienceYears || 0,
@@ -942,6 +1037,52 @@ export const listExpensesAndFuel = asyncHandler(async (req, res) => {
 export const createExpense = asyncHandler(async (req, res) => {
   const expense = await Expense.create({ ...req.body, ownerId: req.user._id });
   return sendSuccess(res, { statusCode: 201, message: 'Expense recorded', data: expense });
+});
+
+export const listSpareParts = asyncHandler(async (req, res) => {
+  const items = await SparePart.find({ ownerId: req.user._id }).sort({ name: 1 }).lean();
+  return sendSuccess(res, { message: 'Spare parts fetched', data: items });
+});
+
+export const createSparePart = asyncHandler(async (req, res) => {
+  const item = await SparePart.create({ ...req.body, ownerId: req.user._id });
+  return sendSuccess(res, { statusCode: 201, message: 'Spare part added', data: item });
+});
+
+export const updateSparePart = asyncHandler(async (req, res) => {
+  if (!mongoose.isValidObjectId(req.params.id)) throw new ApiError(400, 'Invalid spare part ID');
+  const item = await SparePart.findOneAndUpdate({ _id: req.params.id, ownerId: req.user._id }, { $set: req.body }, { new: true, runValidators: true });
+  if (!item) throw new ApiError(404, 'Spare part not found');
+  return sendSuccess(res, { message: 'Spare part updated', data: item });
+});
+
+export const deleteSparePart = asyncHandler(async (req, res) => {
+  if (!mongoose.isValidObjectId(req.params.id)) throw new ApiError(400, 'Invalid spare part ID');
+  const item = await SparePart.findOneAndDelete({ _id: req.params.id, ownerId: req.user._id });
+  if (!item) throw new ApiError(404, 'Spare part not found');
+  return sendSuccess(res, { message: 'Spare part deleted', data: item });
+});
+
+export const listSubsidyClaims = asyncHandler(async (req, res) => {
+  const claims = await SubsidyClaim.find({ ownerId: req.user._id }).populate('equipmentUnitId', 'assetCode listingId').sort({ createdAt: -1 }).lean();
+  return sendSuccess(res, { message: 'Subsidy claims fetched', data: claims });
+});
+
+export const createSubsidyClaim = asyncHandler(async (req, res) => {
+  const unit = await EquipmentUnit.findOne({ _id: req.body.equipmentUnitId, ownerId: req.user._id }).select('_id').lean();
+  if (!unit) throw new ApiError(404, 'Equipment unit not found');
+  const claim = await SubsidyClaim.create({ ...req.body, ownerId: req.user._id, status: req.body.status || 'DRAFT' });
+  return sendSuccess(res, { statusCode: 201, message: 'Subsidy claim saved', data: claim });
+});
+
+export const updateSubsidyClaim = asyncHandler(async (req, res) => {
+  if (!mongoose.isValidObjectId(req.params.id)) throw new ApiError(400, 'Invalid subsidy claim ID');
+  const update = { ...req.body };
+  if (update.status === 'SUBMITTED' && !update.submittedAt) update.submittedAt = new Date();
+  if (update.status === 'RECEIVED' && !update.receivedAt) update.receivedAt = new Date();
+  const claim = await SubsidyClaim.findOneAndUpdate({ _id: req.params.id, ownerId: req.user._id }, { $set: update }, { new: true, runValidators: true });
+  if (!claim) throw new ApiError(404, 'Subsidy claim not found');
+  return sendSuccess(res, { message: 'Subsidy claim updated', data: claim });
 });
 
 export const createFuelLog = asyncHandler(async (req, res) => {
